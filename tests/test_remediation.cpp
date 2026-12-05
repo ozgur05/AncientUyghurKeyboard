@@ -58,13 +58,27 @@ KeyInput mkKey(unsigned vk, bool shift = false, bool altgr = false)
     return k;
 }
 
+// Resolve a repository-relative layout path whether tests run from the repo
+// root (CTest / direct GCC build), build/, or build/Release/.
+std::string bundledLayoutPath(const char* rel)
+{
+    static constexpr const char* kPrefixes[] = { "", "../", "../../" };
+    for (const char* prefix : kPrefixes) {
+        std::string candidate = std::string(prefix) + rel;
+        std::error_code ec;
+        if (fs::exists(pathFromUtf8(candidate), ec))
+            return candidate;
+    }
+    return rel;
+}
+
 } // namespace
 
 // ---- 2A. UTF-16 Surrogate-Pair Deletion & Resulting UTF-16 Sequence ---------
 
 TEST(Remediation_Utf16SurrogateReorderNoOrphan)
 {
-    auto r = LayoutParser::parseFile("layouts/old_uyghur.json");
+    auto r = LayoutParser::parseFile(bundledLayoutPath("layouts/old_uyghur.json"));
     CHECK(r.ok());
     if (!r.ok()) return;
 
@@ -93,7 +107,7 @@ TEST(Remediation_Utf16SurrogateReorderNoOrphan)
 
 TEST(Remediation_Utf16MultipleMarksAndBackspace)
 {
-    auto r = LayoutParser::parseFile("layouts/old_uyghur.json");
+    auto r = LayoutParser::parseFile(bundledLayoutPath("layouts/old_uyghur.json"));
     CHECK(r.ok());
     if (!r.ok()) return;
 
@@ -197,7 +211,7 @@ TEST(Remediation_PassThroughKeysSyncComposerWindow)
 
 TEST(Remediation_DeadKeyFlushOnEnterTabUnmapped)
 {
-    auto r = LayoutParser::parseFile("layouts/old_uyghur.json");
+    auto r = LayoutParser::parseFile(bundledLayoutPath("layouts/old_uyghur.json"));
     CHECK(r.ok());
     if (!r.ok()) return;
 
@@ -360,7 +374,7 @@ TEST(Remediation_LayoutDocumentAtomicSetKeyDefUndo)
 TEST(Remediation_BundledOldUyghurLayoutsValidAndComplete)
 {
     for (const char* path : { "layouts/old_uyghur.json", "layouts/old_uyghur_qwerty.json" }) {
-        auto r = LayoutParser::parseFile(path);
+        auto r = LayoutParser::parseFile(bundledLayoutPath(path));
         CHECK(r.ok());
         if (!r.ok()) continue;
         auto vr = LayoutValidator::validate(*r.layout);

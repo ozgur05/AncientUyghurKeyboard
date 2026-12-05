@@ -220,7 +220,7 @@ if(AUK_BUILD_TESTS)
     if(MSVC)
         target_compile_options(auk_tests PRIVATE /utf-8)
     endif()
-    add_test(NAME unit COMMAND auk_tests)
+    add_test(NAME unit COMMAND auk_tests WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
 
 # ---------------------------------------------------------------------------
