@@ -127,34 +127,59 @@ bool KeyboardEngine::HandleKeyDown(const KBDLLHOOKSTRUCT& info)
     in.caps  = caps;
 
     core::EmitOp op = m_composer.process(in);
-    if (!op.empty())
-        SendEdits(op);
+    if (!op.empty()) {
+        if (!op.suppress) {
+            // Flushing a pending dead key before Enter/Tab/unmapped key:
+            // inject the flushed text AND the triggering physical key together
+            // in one atomic SendInput batch, then suppress the original event
+            // so the flushed diacritic always arrives strictly before the key.
+            SendEdits(op, &info);
+            return true;
+        }
+        SendEdits(op, nullptr);
+    }
     return op.suppress;
 }
 
-void KeyboardEngine::SendEdits(const core::EmitOp& op)
+void KeyboardEngine::SendEdits(const core::EmitOp& op, const KBDLLHOOKSTRUCT* trailingKey)
 {
     std::vector<INPUT> inputs;
-    inputs.reserve(static_cast<size_t>(op.backspaces) * 2 + op.insert.size() * 2 + 8);
+    inputs.reserve(static_cast<size_t>(op.backspaces) * 2 + op.insert.size() * 4 + 12);
 
     // --- Temporarily release held Ctrl/Alt modifiers so apps like LibreOffice
     //     don't misinterpret the injected Unicode chars as shortcut combos. ---
     struct HeldMod { int vk; DWORD flags; };
-    HeldMod modifiers[] = {
+    const HeldMod modifiers[] = {
         { VK_LCONTROL, 0 },
         { VK_RCONTROL, KEYEVENTF_EXTENDEDKEY },
         { VK_LMENU,    0 },
         { VK_RMENU,    KEYEVENTF_EXTENDEDKEY },
     };
     std::vector<HeldMod> heldMods;
+    bool altHeld = false;
     for (const auto& mod : modifiers) {
         if ((GetAsyncKeyState(mod.vk) & 0x8000) != 0) {
             heldMods.push_back(mod);
-            INPUT up{}; up.type = INPUT_KEYBOARD;
-            up.ki.wVk = static_cast<WORD>(mod.vk);
-            up.ki.dwFlags = KEYEVENTF_KEYUP | mod.flags;
-            inputs.push_back(up);
+            if (mod.vk == VK_LMENU || mod.vk == VK_RMENU)
+                altHeld = true;
         }
+    }
+
+    // Mask Alt release with a benign unassigned VK (0xFF) so releasing Alt
+    // around KEYEVENTF_UNICODE does not trigger SC_KEYMENU menu-bar focus.
+    if (altHeld) {
+        INPUT maskDown{}; maskDown.type = INPUT_KEYBOARD; maskDown.ki.wVk = 0xFF;
+        INPUT maskUp{};   maskUp.type   = INPUT_KEYBOARD; maskUp.ki.wVk   = 0xFF;
+        maskUp.ki.dwFlags = KEYEVENTF_KEYUP;
+        inputs.push_back(maskDown);
+        inputs.push_back(maskUp);
+    }
+
+    for (const auto& mod : heldMods) {
+        INPUT up{}; up.type = INPUT_KEYBOARD;
+        up.ki.wVk = static_cast<WORD>(mod.vk);
+        up.ki.dwFlags = KEYEVENTF_KEYUP | mod.flags;
+        inputs.push_back(up);
     }
 
     // Backspaces first (delete the stale tail during reconciliation).
@@ -175,17 +200,40 @@ void KeyboardEngine::SendEdits(const core::EmitOp& op)
         inputs.push_back(u);
     }
 
-    // --- Re-press any modifiers we released so holding Right Alt keeps working. ---
-    for (const auto& mod : heldMods) {
-        INPUT dn{}; dn.type = INPUT_KEYBOARD;
-        dn.ki.wVk = static_cast<WORD>(mod.vk);
-        dn.ki.dwFlags = mod.flags;
-        inputs.push_back(dn);
+    // Optional trailing physical key (dead-key flush ordering guarantee).
+    if (trailingKey) {
+        INPUT tk{};
+        tk.type       = INPUT_KEYBOARD;
+        tk.ki.wVk     = static_cast<WORD>(trailingKey->vkCode);
+        tk.ki.wScan   = static_cast<WORD>(trailingKey->scanCode);
+        tk.ki.dwFlags = (trailingKey->flags & LLKHF_EXTENDED) ? KEYEVENTF_EXTENDEDKEY : 0;
+        inputs.push_back(tk);
     }
 
     if (!inputs.empty()) {
         m_injecting = true;
         SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
         m_injecting = false;
+    }
+
+    // --- Re-press ONLY modifiers that are STILL physically held down right now.
+    //     This prevents a logically stuck Alt/Ctrl if the user physically
+    //     released Right Alt during SendInput execution. ---
+    if (!heldMods.empty()) {
+        std::vector<INPUT> restore;
+        restore.reserve(heldMods.size());
+        for (const auto& mod : heldMods) {
+            if ((GetAsyncKeyState(mod.vk) & 0x8000) != 0) {
+                INPUT dn{}; dn.type = INPUT_KEYBOARD;
+                dn.ki.wVk = static_cast<WORD>(mod.vk);
+                dn.ki.dwFlags = mod.flags;
+                restore.push_back(dn);
+            }
+        }
+        if (!restore.empty()) {
+            m_injecting = true;
+            SendInput(static_cast<UINT>(restore.size()), restore.data(), sizeof(INPUT));
+            m_injecting = false;
+        }
     }
 }

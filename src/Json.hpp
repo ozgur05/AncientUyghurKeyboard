@@ -4,6 +4,12 @@
 // layout files can be documented inline. Parsing only (no serialization) —
 // that is all the layout loader needs. UTF-8 in, UTF-8 out; \uXXXX escapes
 // (including surrogate pairs) are decoded to UTF-8.
+//
+// Hardening:
+// - Enforces a configurable maximum nesting depth (default 64) to prevent
+//   stack exhaustion on maliciously nested objects/arrays.
+// - Rejects duplicate keys within the same JSON object instead of silently
+//   overwriting earlier entries.
 #pragma once
 
 #include <string>
@@ -14,6 +20,8 @@
 #include <utility>
 
 namespace json {
+
+constexpr size_t kDefaultMaxDepth = 64;
 
 enum class Type { Null, Bool, Number, String, Array, Object };
 
@@ -47,8 +55,8 @@ public:
     double             asNumber(double d = 0.0) const { return isNumber() ? m_num  : d; }
     int                asInt(int d = 0)         const { return isNumber() ? static_cast<int>(m_num) : d; }
     const std::string& asString()               const { return m_str; }
-    const Array&       asArray()                 const { return m_arr; }
-    const Object&      asObject()                const { return m_obj; }
+    const Array&       asArray()                const { return m_arr; }
+    const Object&      asObject()               const { return m_obj; }
 
     bool contains(const std::string& k) const {
         return m_type == Type::Object && m_obj.find(k) != m_obj.end();
@@ -108,7 +116,8 @@ inline void appendUtf8(std::string& s, uint32_t cp)
 
 class Parser {
 public:
-    explicit Parser(const std::string& s) : m_s(s) {}
+    explicit Parser(const std::string& s, size_t maxDepth = kDefaultMaxDepth)
+        : m_s(s), m_maxDepth(maxDepth) {}
 
     Value parse() {
         skipWs();
@@ -120,17 +129,30 @@ public:
     }
 
 private:
+    struct DepthGuard {
+        size_t& depth;
+        DepthGuard(Parser& p) : depth(p.m_depth) {
+            if (++depth > p.m_maxDepth)
+                p.fail("maximum nesting depth exceeded");
+        }
+        ~DepthGuard() { --depth; }
+    };
+
     const std::string& m_s;
-    size_t m_pos  = 0;
-    size_t m_line = 1;
-    size_t m_col  = 1;
+    size_t m_pos      = 0;
+    size_t m_line     = 1;
+    size_t m_col      = 1;
+    size_t m_depth    = 0;
+    size_t m_maxDepth = kDefaultMaxDepth;
 
     [[noreturn]] void fail(const std::string& msg) { throw ParseError(msg, m_line, m_col); }
+    [[noreturn]] void failAt(const std::string& msg, size_t ln, size_t col) { throw ParseError(msg, ln, col); }
 
     bool eof()  const { return m_pos >= m_s.size(); }
     char peek() const { return eof() ? '\0' : m_s[m_pos]; }
 
     char get() {
+        if (eof()) fail("unexpected end of input");
         char c = m_s[m_pos++];
         if (c == '\n') { ++m_line; m_col = 1; } else { ++m_col; }
         return c;
@@ -180,6 +202,7 @@ private:
     }
 
     Value parseObject() {
+        DepthGuard guard(*this);
         get(); // '{'
         Object obj;
         skipWs();
@@ -187,12 +210,17 @@ private:
         while (true) {
             skipWs();
             if (peek() != '"') fail("expected string key in object");
+            const size_t keyLine = m_line;
+            const size_t keyCol  = m_col;
             std::string key = parseString();
+            if (obj.find(key) != obj.end())
+                failAt("duplicate object key '" + key + "'", keyLine, keyCol);
             skipWs();
-            if (get() != ':') fail("expected ':' after object key");
+            if (eof() || get() != ':') fail("expected ':' after object key");
             Value v = parseValue();
-            obj[std::move(key)] = std::move(v);
+            obj.emplace(std::move(key), std::move(v));
             skipWs();
+            if (eof()) fail("unterminated object");
             char c = get();
             if (c == ',') continue;
             if (c == '}') break;
@@ -202,6 +230,7 @@ private:
     }
 
     Value parseArray() {
+        DepthGuard guard(*this);
         get(); // '['
         Array arr;
         skipWs();
@@ -209,6 +238,7 @@ private:
         while (true) {
             arr.push_back(parseValue());
             skipWs();
+            if (eof()) fail("unterminated array");
             char c = get();
             if (c == ',') continue;
             if (c == ']') break;
@@ -218,7 +248,7 @@ private:
     }
 
     std::string parseString() {
-        if (get() != '"') fail("expected '\"'");
+        if (eof() || get() != '"') fail("expected '\"'");
         std::string out;
         while (true) {
             if (eof()) fail("unterminated string");
@@ -239,7 +269,7 @@ private:
                     case 'u': {
                         uint32_t cp = parseHex4();
                         if (cp >= 0xD800 && cp <= 0xDBFF) {         // high surrogate
-                            if (get() != '\\' || get() != 'u')
+                            if (eof() || get() != '\\' || eof() || get() != 'u')
                                 fail("expected '\\u' low surrogate");
                             uint32_t lo = parseHex4();
                             if (lo < 0xDC00 || lo > 0xDFFF) fail("invalid low surrogate");
@@ -276,11 +306,17 @@ private:
     Value parseNumber() {
         size_t start = m_pos;
         if (peek() == '-') get();
+        if (!(peek() >= '0' && peek() <= '9')) fail("invalid number literal");
         while (peek() >= '0' && peek() <= '9') get();
-        if (peek() == '.') { get(); while (peek() >= '0' && peek() <= '9') get(); }
+        if (peek() == '.') {
+            get();
+            if (!(peek() >= '0' && peek() <= '9')) fail("invalid number literal");
+            while (peek() >= '0' && peek() <= '9') get();
+        }
         if (peek() == 'e' || peek() == 'E') {
             get();
             if (peek() == '+' || peek() == '-') get();
+            if (!(peek() >= '0' && peek() <= '9')) fail("invalid number literal");
             while (peek() >= '0' && peek() <= '9') get();
         }
         std::string num = m_s.substr(start, m_pos - start);
@@ -309,8 +345,8 @@ private:
 } // namespace detail
 
 // Parse UTF-8 JSON text. Throws ParseError on malformed input.
-inline Value parse(const std::string& text) {
-    detail::Parser p(text);
+inline Value parse(const std::string& text, size_t maxDepth = kDefaultMaxDepth) {
+    detail::Parser p(text, maxDepth);
     return p.parse();
 }
 

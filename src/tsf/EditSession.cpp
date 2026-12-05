@@ -43,28 +43,58 @@ STDMETHODIMP CEditSession::DoEditSession(TfEditCookie ec)
         return S_OK; // nothing to act on
     ITfRange* range = sel.range; // owned; released below
 
-    // 1. Delete the preceding characters requested by the reconciliation model.
-    if (m_op.backspaces > 0) {
+    // 1. Delete the preceding UTF-16 code units requested by the reconciliation
+    //    model. ITfRange::ShiftStart counts UTF-16 WCHAR units (2 per SMP Old
+    //    Uyghur codepoint), NOT Unicode scalar values.
+    const int deleteUnits = m_op.backspacesUtf16;
+    if (deleteUnits > 0) {
         ITfRange* del = nullptr;
         if (SUCCEEDED(range->Clone(&del)) && del) {
+            // Collapse to the start of the active selection so we only delete
+            // preceding characters and leave any selected range for replacement.
+            del->Collapse(ec, TF_ANCHOR_START);
             LONG shifted = 0;
-            del->ShiftStart(ec, -m_op.backspaces, &shifted, nullptr); // extend backward
-            del->SetText(ec, 0, L"", 0);                              // remove them
+            del->ShiftStart(ec, -deleteUnits, &shifted, nullptr);
+
+            // Defensive surrogate-pair guard: if external edits shifted the
+            // backing store so ShiftStart landed on a trailing (low) surrogate,
+            // extend 1 more WCHAR backward to avoid leaving an orphaned high
+            // surrogate in the document.
+            if (shifted < 0) {
+                WCHAR firstCh = 0;
+                ULONG cch = 0;
+                if (SUCCEEDED(del->GetText(ec, 0, &firstCh, 1, &cch)) && cch == 1 &&
+                    core::unicode::isLowSurrogate(static_cast<char32_t>(firstCh))) {
+                    LONG extra = 0;
+                    del->ShiftStart(ec, -1, &extra, nullptr);
+                }
+                del->SetText(ec, 0, L"", 0);
+            }
             del->Release();
         }
     }
 
-    // 2. Insert the new text at the selection.
+    // 2. Insert the new text at the selection and collapse the caret to the end.
     if (!m_op.insert.empty()) {
         std::u16string u16 = core::unicode::utf32ToUtf16(m_op.insert);
         ITfInsertAtSelection* insert = nullptr;
         if (SUCCEEDED(m_pContext->QueryInterface(IID_ITfInsertAtSelection,
                                                  reinterpret_cast<void**>(&insert))) && insert) {
             ITfRange* inserted = nullptr;
-            insert->InsertTextAtSelection(ec, TF_IAS_NOQUERY,
+            HRESULT hrIns = insert->InsertTextAtSelection(ec, TF_IAS_NOQUERY,
                 reinterpret_cast<const WCHAR*>(u16.c_str()),
                 static_cast<LONG>(u16.size()), &inserted);
-            if (inserted) inserted->Release();
+            if (SUCCEEDED(hrIns) && inserted) {
+                // Explicitly collapse to the end of the inserted text and update
+                // the selection so hosts do not leave the inserted text selected.
+                inserted->Collapse(ec, TF_ANCHOR_END);
+                TF_SELECTION endSel = {};
+                endSel.range = inserted;
+                endSel.style.ase = TF_AE_NONE;
+                endSel.style.fInterimChar = FALSE;
+                m_pContext->SetSelection(ec, 1, &endSel);
+                inserted->Release();
+            }
             insert->Release();
         }
     }

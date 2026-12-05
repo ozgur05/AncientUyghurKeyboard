@@ -8,6 +8,25 @@
 
 namespace {
 
+// Windows 8/10/11 TSF capability category GUIDs (defined explicitly so both
+// MSVC Windows SDK and older MinGW headers compile without link errors):
+//   GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT {13A016DF-560B-46CD-947A-4C3AF1E0E35D}
+//   GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT   {25504FB4-7BAB-4BC1-9C69-CF81890F0EF5}
+static const GUID kCatImmersiveSupport = {
+    0x13a016df, 0x560b, 0x46cd, { 0x94, 0x7a, 0x4c, 0x3a, 0xf1, 0xe0, 0xe3, 0x5d }
+};
+static const GUID kCatSystraySupport = {
+    0x25504fb4, 0x7bab, 0x4bc1, { 0x9c, 0x69, 0xcf, 0x81, 0x89, 0x0f, 0x0e, 0xf5 }
+};
+
+static const GUID* const kTipCategories[] = {
+    &GUID_TFCAT_TIP_KEYBOARD,
+    &GUID_TFCAT_TIPCAP_SECUREMODE,
+    &GUID_TFCAT_TIPCAP_UIELEMENTENABLED,
+    &kCatImmersiveSupport,
+    &kCatSystraySupport,
+};
+
 // Format a GUID as "{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}".
 void GuidToString(REFGUID g, wchar_t* buf, size_t cch)
 {
@@ -94,8 +113,12 @@ HRESULT RegisterCategories()
     HRESULT hr = CoCreateInstance(CLSID_TF_CategoryMgr, nullptr, CLSCTX_INPROC_SERVER,
         IID_ITfCategoryMgr, reinterpret_cast<void**>(&cat));
     if (FAILED(hr) || !cat) return hr;
-    // Declare this TIP as a keyboard input method.
-    hr = cat->RegisterCategory(CLSID_AukTextService, GUID_TFCAT_TIP_KEYBOARD, CLSID_AukTextService);
+
+    for (const GUID* gid : kTipCategories) {
+        hr = cat->RegisterCategory(CLSID_AukTextService, *gid, CLSID_AukTextService);
+        if (FAILED(hr))
+            break;
+    }
     cat->Release();
     return hr;
 }
@@ -105,7 +128,8 @@ void UnregisterCategories()
     ITfCategoryMgr* cat = nullptr;
     if (SUCCEEDED(CoCreateInstance(CLSID_TF_CategoryMgr, nullptr, CLSCTX_INPROC_SERVER,
             IID_ITfCategoryMgr, reinterpret_cast<void**>(&cat))) && cat) {
-        cat->UnregisterCategory(CLSID_AukTextService, GUID_TFCAT_TIP_KEYBOARD, CLSID_AukTextService);
+        for (const GUID* gid : kTipCategories)
+            cat->UnregisterCategory(CLSID_AukTextService, *gid, CLSID_AukTextService);
         cat->Release();
     }
 }

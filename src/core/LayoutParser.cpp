@@ -1,11 +1,13 @@
 #include "LayoutParser.hpp"
 #include "VirtualKeys.hpp"
 #include "Unicode.hpp"
+#include "PathUtf8.hpp"
 
 #include <fstream>
 #include <sstream>
 #include <map>
 #include <cctype>
+#include <cmath>
 
 namespace core {
 
@@ -19,12 +21,21 @@ std::optional<char32_t> parseCodepointToken(const json::Value& v, std::string& e
     // range AND not a surrogate (U+D800..U+DFFF). Rejecting surrogates here
     // stops a malformed layout from injecting broken UTF-16 later.
     if (v.isNumber()) {
-        int n = v.asInt(-1);
-        if (n < 0 || n > 0x10FFFF) { err = "codepoint out of range"; return std::nullopt; }
-        if (!unicode::isValidScalar(static_cast<char32_t>(n))) {
-            err = "codepoint is a surrogate (not a scalar value)"; return std::nullopt;
+        const double d = v.asNumber(-1.0);
+        if (!std::isfinite(d) || d < 0.0 || d > static_cast<double>(0x10FFFF)) {
+            err = "codepoint out of range";
+            return std::nullopt;
         }
-        return static_cast<char32_t>(n);
+        if (std::floor(d) != d) {
+            err = "codepoint must be an integer";
+            return std::nullopt;
+        }
+        const char32_t cp = static_cast<char32_t>(d);
+        if (!unicode::isValidScalar(cp)) {
+            err = "codepoint is a surrogate (not a scalar value)";
+            return std::nullopt;
+        }
+        return cp;
     }
     if (v.isString()) {
         const std::string& s = v.asString();
@@ -32,13 +43,28 @@ std::optional<char32_t> parseCodepointToken(const json::Value& v, std::string& e
         for (char c : s) if (!std::isspace(static_cast<unsigned char>(c))) t += c;
         if (t.empty()) { err = "empty codepoint token"; return std::nullopt; }
         try {
-            unsigned long cp;
-            if (t.size() > 2 && (t[0] == 'U' || t[0] == 'u') && t[1] == '+')
-                cp = std::stoul(t.substr(2), nullptr, 16);
-            else if (t.size() > 2 && t[0] == '0' && (t[1] == 'x' || t[1] == 'X'))
-                cp = std::stoul(t.substr(2), nullptr, 16);
-            else
-                cp = std::stoul(t, nullptr, 10);
+            std::string digits;
+            int base = 10;
+            if (t.size() > 2 && (t[0] == 'U' || t[0] == 'u') && t[1] == '+') {
+                digits = t.substr(2);
+                base = 16;
+            } else if (t.size() > 2 && t[0] == '0' && (t[1] == 'x' || t[1] == 'X')) {
+                digits = t.substr(2);
+                base = 16;
+            } else {
+                digits = t;
+                base = 10;
+            }
+            if (digits.empty() || digits[0] == '+' || digits[0] == '-') {
+                err = "invalid codepoint token: " + s;
+                return std::nullopt;
+            }
+            size_t pos = 0;
+            unsigned long cp = std::stoul(digits, &pos, base);
+            if (pos != digits.size()) {
+                err = "invalid codepoint token (trailing characters): " + s;
+                return std::nullopt;
+            }
             if (cp > 0x10FFFF) { err = "codepoint out of range: " + s; return std::nullopt; }
             if (!unicode::isValidScalar(static_cast<char32_t>(cp))) {
                 err = "codepoint is a surrogate (not a scalar value): " + s;
@@ -148,7 +174,11 @@ void LayoutParser::Builder::parseMeta(const json::Value& v)
     if (v["language"].isString())    m.language    = v["language"].asString();
     if (v["description"].isString()) m.description = v["description"].asString();
     if (v["author"].isString())      m.author      = v["author"].asString();
-    if (v["version"].isNumber())     m.version     = v["version"].asInt(1);
+    if (v["version"].isNumber()) {
+        const double d = v["version"].asNumber(1.0);
+        if (std::isfinite(d) && d >= 0.0 && d <= 1000000.0 && std::floor(d) == d)
+            m.version = static_cast<int>(d);
+    }
 }
 
 void LayoutParser::Builder::parseBehavior(const json::Value& v)
@@ -333,7 +363,7 @@ ParseResult LayoutParser::parseString(const std::string& jsonText)
 ParseResult LayoutParser::parseFile(const std::string& path)
 {
     ParseResult result;
-    std::ifstream in(path, std::ios::binary);
+    std::ifstream in(pathFromUtf8(path), std::ios::binary);
     if (!in.is_open()) {
         result.errors.push_back("cannot open layout file: " + path);
         return result;

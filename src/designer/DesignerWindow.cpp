@@ -103,6 +103,7 @@ bool DesignerWindow::Create()
 {
     const wchar_t* kClass = L"AncientUyghurDesignerWnd";
     WNDCLASSEXW wc = { sizeof(wc) };
+    wc.style         = CS_DBLCLKS;
     wc.lpfnWndProc   = &DesignerWindow::WndProc;
     wc.hInstance     = m_hInst;
     wc.lpszClassName = kClass;
@@ -395,9 +396,8 @@ void DesignerWindow::DoEditSelectedKey()
     KeyDef def;
     if (const KeyDef* d = m_doc.layout().key(m_selectedVk)) def = *d;
     if (EditKey(m_hwnd, m_hInst, m_selectedVk, def)) {
-        // Apply each level through the document so undo captures the whole change.
-        for (int i = 0; i < static_cast<int>(Level::Count); ++i)
-            m_doc.setKeyAction(m_selectedVk, static_cast<Level>(i), def.levels[i]);
+        // Apply all four levels as one atomic undoable edit.
+        m_doc.setKeyDef(m_selectedVk, def);
         g_previewComposer.setLayout(&m_doc.layout());
         RefreshValidation(); RefreshTitle();
         InvalidateRect(m_hwnd, nullptr, TRUE);
@@ -483,9 +483,8 @@ void DesignerWindow::DoOpen()
 
 void DesignerWindow::DoImport() { DoOpen(); } // import == open a layout to edit
 
-bool DesignerWindow::DoSave()
+bool DesignerWindow::SaveToPath(const std::wstring& path)
 {
-    if (m_filePath.empty()) return DoSaveAs();
     auto rep = m_doc.validate();
     if (!rep.ok()) {
         RefreshValidation();
@@ -493,20 +492,26 @@ bool DesignerWindow::DoSave()
                         L"Save anyway?", L"Save", MB_YESNO | MB_ICONWARNING) != IDYES)
             return false;
     }
-    if (!WriteFileBackup(m_filePath, m_doc.toJson())) {
+    if (!WriteFileBackup(path, m_doc.toJson())) {
         MessageBoxW(m_hwnd, L"Failed to write file.", L"Save", MB_ICONERROR);
         return false;
     }
+    m_filePath = path;
     m_doc.markSaved(); AddRecent(m_filePath); RefreshTitle();
     return true;
+}
+
+bool DesignerWindow::DoSave()
+{
+    if (m_filePath.empty()) return DoSaveAs();
+    return SaveToPath(m_filePath);
 }
 
 bool DesignerWindow::DoSaveAs()
 {
     std::wstring path = m_filePath;
     if (!BrowseFile(m_hwnd, true, path)) return false;
-    m_filePath = path;
-    return DoSave();
+    return SaveToPath(path);
 }
 
 void DesignerWindow::DoExport()
@@ -693,8 +698,14 @@ void DesignerWindow::RebuildRecentMenu()
 
 void DesignerWindow::FeedPreviewChar(wchar_t ch)
 {
-    if (ch == L'\b') {            // Backspace edits the preview buffer.
-        if (!g_previewText.empty()) g_previewText.pop_back();
+    if (ch == L'\b') {
+        // Route Backspace through the composer so dead keys / compose buffers
+        // cancel cleanly and m_recent stays synchronized with g_previewText.
+        KeyInput in;
+        in.vk = vk::Back;
+        EmitOp op = g_previewComposer.process(in);
+        if (!op.suppress && !g_previewText.empty())
+            g_previewText.pop_back();
     } else {
         SHORT sc = VkKeyScanW(ch);
         if (sc != -1) {
@@ -702,13 +713,13 @@ void DesignerWindow::FeedPreviewChar(wchar_t ch)
             in.vk    = static_cast<unsigned>(sc & 0xFF);
             in.shift = (sc & 0x100) != 0;
             EmitOp op = g_previewComposer.process(in);
-            if (op.suppress) {
-                for (int i = 0; i < op.backspaces && !g_previewText.empty(); ++i) g_previewText.pop_back();
-                g_previewText += op.insert;
-            } else {
-                g_previewText += static_cast<char32_t>(ch); // pass-through
-            }
+            for (int i = 0; i < op.backspaces && !g_previewText.empty(); ++i)
+                g_previewText.pop_back();
+            g_previewText += op.insert;
+            if (!op.suppress)
+                g_previewText += static_cast<char32_t>(ch); // pass-through after any flush
         } else {
+            g_previewComposer.reset();
             g_previewText += static_cast<char32_t>(ch);
         }
     }

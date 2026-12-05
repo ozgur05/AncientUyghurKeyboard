@@ -30,6 +30,7 @@ std::wstring Utf8ToWide(const std::string& s)
 {
     if (s.empty()) return {};
     int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0);
+    if (n <= 0) return {};
     std::wstring w(static_cast<size_t>(n), L'\0');
     MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), w.data(), n);
     return w;
@@ -39,6 +40,7 @@ std::string WideToUtf8(const std::wstring& w)
 {
     if (w.empty()) return {};
     int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+    if (n <= 0) return {};
     std::string s(static_cast<size_t>(n), '\0');
     WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), s.data(), n, nullptr, nullptr);
     return s;
@@ -78,12 +80,15 @@ int Application::Run(HINSTANCE hInstance)
     Logger::Instance().Init(m_config.LogPath(), m_config.GetLogLevel());
     Logger::Instance().Info(L"=== AncientUyghurKeyboard starting ===");
     Logger::Instance().Info(L"Build: " + Utf8ToWide(buildinfo::full()));
-    ReportInstallStatus();
 
     if (!InitInstance()) {
         Logger::Instance().Error(L"InitInstance failed");
         return 1;
     }
+
+    // Emit install/upgrade notifications AFTER InitInstance() has added the
+    // tray icon (m_nid.cbSize != 0), otherwise Notify() silently drops them.
+    ReportInstallStatus();
 
     // Layouts: scan the directory, activate the configured (or first) layout,
     // and wire the engine. If none load, the app still runs (keys pass through).
@@ -104,14 +109,15 @@ int Application::Run(HINSTANCE hInstance)
     }
 
     MSG msg;
-    while (GetMessageW(&msg, nullptr, 0, 0)) {
+    BOOL ret;
+    while ((ret = GetMessageW(&msg, nullptr, 0, 0)) > 0) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
 
     Shutdown();
     Logger::Instance().Info(L"=== AncientUyghurKeyboard stopped ===");
-    return static_cast<int>(msg.wParam);
+    return (ret == -1) ? 1 : static_cast<int>(msg.wParam);
 }
 
 bool Application::InitInstance()
@@ -145,6 +151,8 @@ bool Application::InitLayouts()
 
     const std::string dir       = WideToUtf8(m_config.LayoutsDir());
     const std::string preferred = WideToUtf8(m_config.LayoutName());
+
+    FileWriteTime(m_config.LayoutsDir(), m_layoutsDirWriteTime);
 
     std::string err;
     if (!m_manager.initialize(dir, preferred, &err)) {
@@ -229,8 +237,51 @@ void Application::UpdateWatchState()
     }
 }
 
+bool Application::RescanLayoutsIfDirChanged(bool force)
+{
+    FILETIME dirFt{};
+    const bool dirExists = FileWriteTime(m_config.LayoutsDir(), dirFt);
+    if (!force && dirExists && CompareFileTime(&dirFt, &m_layoutsDirWriteTime) == 0)
+        return false;
+
+    if (dirExists)
+        m_layoutsDirWriteTime = dirFt;
+    else
+        m_layoutsDirWriteTime = FILETIME{};
+
+    const std::string dir = WideToUtf8(m_config.LayoutsDir());
+    m_manager.rescan(dir);
+    return true;
+}
+
 void Application::CheckLayoutReload()
 {
+    // 1. Detect added/deleted/renamed layouts in the layouts directory with a
+    //    single lightweight directory timestamp stat.
+    if (RescanLayoutsIfDirChanged(false)) {
+        // Refresh watch path in case the active layout was moved or removed.
+        const std::string curId = m_manager.currentId();
+        bool stillPresent = false;
+        for (const auto& info : m_manager.available()) {
+            if (info.id == curId) { stillPresent = true; break; }
+        }
+        if (!stillPresent && !curId.empty()) {
+            // Active layout file was deleted: fall back to another valid layout
+            // if available, or keep the in-memory layout until the user switches.
+            for (const auto& info : m_manager.available()) {
+                if (info.valid && m_manager.switchTo(info.id)) {
+                    m_config.SetLayoutName(Utf8ToWide(info.id));
+                    UpdateWatchState();
+                    UpdateTrayTip();
+                    Notify(L"Layout removed",
+                           (L"Switched to " + Utf8ToWide(info.id)).c_str(), false);
+                    return;
+                }
+            }
+        }
+    }
+
+    // 2. Detect in-place edits to the active layout file.
     if (m_watchPath.empty())
         return;
     FILETIME ft{};
@@ -243,6 +294,7 @@ void Application::CheckLayoutReload()
     if (m_manager.reloadCurrent()) {
         for (const auto& w : m_manager.lastWarnings())
             Logger::Instance().Warn(L"layout: " + Utf8ToWide(w));
+        UpdateTrayTip();
         Notify(L"Layout reloaded", Utf8ToWide(m_manager.currentId()).c_str(), false);
     } else {
         for (const auto& e : m_manager.lastErrors())
@@ -291,7 +343,9 @@ void Application::UpdateTrayTip()
     const wchar_t* state = m_engine.Enabled() ? L"ON" : L"OFF";
     std::wstring layout = Utf8ToWide(m_manager.currentId());
     if (layout.empty()) layout = L"(none)";
-    swprintf_s(m_nid.szTip, L"Ancient Uyghur Keyboard [%s] — %s", state, layout.c_str());
+    // Truncate safely instead of triggering MSVC's CRT invalid-parameter crash.
+    _snwprintf_s(m_nid.szTip, sizeof(m_nid.szTip) / sizeof(m_nid.szTip[0]), _TRUNCATE,
+                 L"Ancient Uyghur Keyboard [%s] — %s", state, layout.c_str());
     if (m_nid.cbSize)
         Shell_NotifyIconW(NIM_MODIFY, &m_nid);
 }
@@ -321,6 +375,10 @@ void Application::LaunchDesigner()
 
 void Application::ShowContextMenu()
 {
+    // Ensure newly saved / removed layouts are reflected immediately when the
+    // user opens the tray menu.
+    RescanLayoutsIfDirChanged(false);
+
     POINT pt;
     GetCursorPos(&pt);
 
@@ -357,6 +415,7 @@ void Application::ShowContextMenu()
 
     SetForegroundWindow(m_hwnd);
     TrackPopupMenu(menu.get(), TPM_RIGHTBUTTON, pt.x, pt.y, 0, m_hwnd, nullptr);
+    PostMessageW(m_hwnd, WM_NULL, 0, 0);
 }
 
 void Application::Notify(const wchar_t* title, const wchar_t* text, bool error)
@@ -365,8 +424,9 @@ void Application::Notify(const wchar_t* title, const wchar_t* text, bool error)
     NOTIFYICONDATAW nid = m_nid;
     nid.uFlags      = NIF_INFO;
     nid.dwInfoFlags = error ? NIIF_ERROR : NIIF_INFO;
-    wcscpy_s(nid.szInfoTitle, title);
-    wcscpy_s(nid.szInfo, text);
+    // Truncate safely instead of invoking CRT invalid-parameter termination.
+    wcsncpy_s(nid.szInfoTitle, title ? title : L"", _TRUNCATE);
+    wcsncpy_s(nid.szInfo,      text  ? text  : L"", _TRUNCATE);
     Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
 

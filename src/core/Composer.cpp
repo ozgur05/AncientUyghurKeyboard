@@ -1,6 +1,7 @@
 #include "Composer.hpp"
 #include "VirtualKeys.hpp"
 #include "Normalizer.hpp"
+#include "Unicode.hpp"
 
 #include <algorithm>
 
@@ -28,6 +29,20 @@ void Composer::reset()
     m_pendingDead.clear();
     m_composing = false;
     m_composeBuf.clear();
+}
+
+void Composer::notifyPassThroughKey(unsigned vk)
+{
+    if (isModifierVk(vk))
+        return;
+    if (vk == vk::Back) {
+        if (!m_recent.empty())
+            m_recent.pop_back();
+    } else {
+        // Space, Enter, Tab, Delete, arrows, Home, End, or any unmapped key
+        // may move the caret or break the word — drop the local window.
+        m_recent.clear();
+    }
 }
 
 EmitOp Composer::handleCompose(const std::u32string& produced)
@@ -59,6 +74,7 @@ std::u32string Composer::applyLigatures(std::u32string text) const
     for (int guard = 0; guard < 8; ++guard) {
         auto lig = m_layout->matchLigature(text);
         if (!lig) break;
+        if (lig->sequence == lig->result) break; // identity ligature: no-op
         text.erase(text.size() - lig->sequence.size());
         text += lig->result;
     }
@@ -83,8 +99,9 @@ EmitOp Composer::commit(const std::u32string& produced)
 
     // Diff the tracked tail against the new desired tail.
     size_t p = commonPrefix(base, processed);
-    op.backspaces = static_cast<int>(base.size() - p); // 1 Backspace per codepoint
-    op.insert     = processed.substr(p);
+    op.backspaces      = static_cast<int>(base.size() - p);
+    op.backspacesUtf16 = unicode::utf16Length(base.substr(p));
+    op.insert          = processed.substr(p);
 
     // Update the window (cap to the last kWindow codepoints).
     if (processed.size() > kWindow)
@@ -163,6 +180,7 @@ EmitOp Composer::process(const KeyInput& in)
             std::u32string standalone = dk ? dk->standalone : std::u32string();
             m_pendingDead.clear();
             EmitOp o = commit(standalone);
+            m_recent.clear();      // unmapped key may move the caret
             o.suppress = false;    // also let the physical key through
             return o;
         }
