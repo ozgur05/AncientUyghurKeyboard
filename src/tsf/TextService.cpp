@@ -3,10 +3,14 @@
 #include "../core/VirtualKeys.hpp"
 
 #include <shlobj.h>
+#include <new>
 #include <string>
 
 namespace {
 // The user layouts directory (same location the keyboard app writes/reads).
+// Returned as UTF-8 and converted via core::pathFromUtf8() (C++20 char8_t)
+// inside LayoutRegistry/LayoutParser so non-ASCII usernames work regardless
+// of the host process's ANSI code page.
 std::string UserLayoutsDirUtf8()
 {
     wchar_t* raw = nullptr;
@@ -17,6 +21,7 @@ std::string UserLayoutsDirUtf8()
     }
     dir += L"\\AncientUyghurKeyboard\\layouts";
     int n = WideCharToMultiByte(CP_UTF8, 0, dir.c_str(), (int)dir.size(), nullptr, 0, nullptr, nullptr);
+    if (n <= 0) return {};
     std::string s(static_cast<size_t>(n), '\0');
     WideCharToMultiByte(CP_UTF8, 0, dir.c_str(), (int)dir.size(), s.data(), n, nullptr, nullptr);
     return s;
@@ -57,6 +62,7 @@ STDMETHODIMP_(ULONG) CTextService::Release()
 
 STDMETHODIMP CTextService::Activate(ITfThreadMgr* ptim, TfClientId tid)
 {
+    if (!ptim) return E_INVALIDARG;
     m_pThreadMgr = ptim;
     m_pThreadMgr->AddRef();
     m_clientId = tid;
@@ -73,6 +79,7 @@ STDMETHODIMP CTextService::Deactivate()
     UninitThreadMgrEventSink();
     if (m_pThreadMgr) { m_pThreadMgr->Release(); m_pThreadMgr = nullptr; }
     m_clientId = TF_CLIENTID_NULL;
+    m_composer.reset();
     return S_OK;
 }
 
@@ -130,13 +137,13 @@ void CTextService::UninitKeyEventSink()
     }
 }
 
-// ---- ITfThreadMgrEventSink (focus/document lifecycle; nothing to track) -----
+// ---- ITfThreadMgrEventSink --------------------------------------------------
 
 STDMETHODIMP CTextService::OnInitDocumentMgr(ITfDocumentMgr*)                 { return S_OK; }
 STDMETHODIMP CTextService::OnUninitDocumentMgr(ITfDocumentMgr*)               { return S_OK; }
 STDMETHODIMP CTextService::OnSetFocus(ITfDocumentMgr*, ITfDocumentMgr*)       { m_composer.reset(); return S_OK; }
-STDMETHODIMP CTextService::OnPushContext(ITfContext*)                         { return S_OK; }
-STDMETHODIMP CTextService::OnPopContext(ITfContext*)                          { return S_OK; }
+STDMETHODIMP CTextService::OnPushContext(ITfContext*)                         { m_composer.reset(); return S_OK; }
+STDMETHODIMP CTextService::OnPopContext(ITfContext*)                          { m_composer.reset(); return S_OK; }
 
 // ---- ITfKeyEventSink --------------------------------------------------------
 
@@ -154,6 +161,33 @@ bool CTextService::IsModifierVk(unsigned vk)
     }
 }
 
+bool CTextService::ApplyEdit(ITfContext* pic, const core::EmitOp& op)
+{
+    if (!pic || op.empty())
+        return true;
+
+    CEditSession* session = new (std::nothrow) CEditSession(pic, op);
+    if (!session)
+        return false;
+
+    HRESULT hrSession = E_FAIL;
+    HRESULT hr = pic->RequestEditSession(
+        m_clientId, session, TF_ES_SYNC | TF_ES_READWRITE, &hrSession);
+
+    // Some modern / UWP / Chromium hosts reject synchronous edit sessions with
+    // TF_E_SYNCHRONOUS; fall back to an asynchronous edit session so text is
+    // not silently lost. CEditSession holds its own copy of `op` and is kept
+    // alive by COM reference counting until DoEditSession completes.
+    if (hr == TF_E_SYNCHRONOUS || hrSession == TF_E_SYNCHRONOUS) {
+        hrSession = E_FAIL;
+        hr = pic->RequestEditSession(
+            m_clientId, session, TF_ES_ASYNC | TF_ES_READWRITE, &hrSession);
+    }
+
+    session->Release();
+    return SUCCEEDED(hr) && SUCCEEDED(hrSession);
+}
+
 bool CTextService::HandleKeyDown(ITfContext* pic, WPARAM wParam, bool apply)
 {
     if (!m_haveLayout || !m_composer.layout()) return false;
@@ -161,66 +195,87 @@ bool CTextService::HandleKeyDown(ITfContext* pic, WPARAM wParam, bool apply)
     if (IsModifierVk(vk)) return false;
 
     auto down = [](int k) { return (GetKeyState(k) & 0x8000) != 0; };
+    const bool shift = down(VK_SHIFT);
     const bool ctrl  = down(VK_CONTROL);
     const bool lAlt  = down(VK_LMENU);
     const bool rAlt  = down(VK_RMENU);
     const bool win   = down(VK_LWIN) || down(VK_RWIN);
+    const bool caps  = (GetKeyState(VK_CAPITAL) & 1) != 0;
+
     // Treat Right Alt alone (for US QWERTY) OR Ctrl+LeftAlt as AltGr.
     const bool altgr = rAlt || (ctrl && lAlt);
-    if (win || (lAlt && !altgr) || (ctrl && !altgr))
+    if (win || (lAlt && !altgr) || (ctrl && !altgr)) {
+        m_composer.reset();
         return false; // let real shortcuts through
+    }
 
-    // Prediction path (OnTestKeyDown): decide without mutating state/document.
+    // Prediction path (OnTestKeyDown): decide whether OnKeyDown must run.
+    // For keys that pass straight to the host app (*pfEaten == FALSE), TSF will
+    // NOT call OnKeyDown, so notify the composer here to keep m_recent in sync
+    // across Backspace, Space, Enter, Tab, arrows, Home, End, Delete, etc.
     if (!apply) {
         if (m_composer.deadPending() || m_composer.composing())
             return true;
-        core::KeyInput probe;
-        probe.vk = vk; probe.shift = down(VK_SHIFT); probe.altgr = altgr;
-        probe.caps = (GetKeyState(VK_CAPITAL) & 1) != 0;
-        // Special editing keys the composer handles.
         if (vk == core::vk::Space || vk == core::vk::Back ||
-            vk == core::vk::Enter || vk == core::vk::Tab)
-            return false; // pass-through unless a dead key is pending (handled above)
-        return m_composer.layout()->resolve(vk, probe.shift, probe.altgr, probe.caps) != nullptr;
+            vk == core::vk::Enter || vk == core::vk::Tab) {
+            m_composer.notifyPassThroughKey(vk);
+            return false;
+        }
+        const bool mapped = (m_composer.layout()->resolve(vk, shift, altgr, caps) != nullptr);
+        if (!mapped)
+            m_composer.notifyPassThroughKey(vk);
+        return mapped;
     }
 
     core::KeyInput in;
     in.vk    = vk;
-    in.shift = down(VK_SHIFT);
+    in.shift = shift;
     in.altgr = altgr;
-    in.caps  = (GetKeyState(VK_CAPITAL) & 1) != 0;
+    in.caps  = caps;
 
     core::EmitOp op = m_composer.process(in);
-    if (!op.suppress)
-        return false;
-    if (op.empty())
-        return true; // consumed (e.g. dead key pending) but no document change yet
 
-    // Apply the edit synchronously through a TSF edit session.
-    if (pic) {
-        CEditSession* session = new CEditSession(pic, op);
-        HRESULT hrSession = S_OK;
-        pic->RequestEditSession(m_clientId, session, TF_ES_SYNC | TF_ES_READWRITE, &hrSession);
-        session->Release();
-    }
-    return true;
+    // Apply any emitted text even when op.suppress is false (e.g., flushing a
+    // pending dead key's standalone mark before Enter, Tab, or an unmapped key
+    // passes through to the host application).
+    if (!op.empty())
+        ApplyEdit(pic, op);
+
+    return op.suppress;
 }
 
 STDMETHODIMP CTextService::OnTestKeyDown(ITfContext* pic, WPARAM wParam, LPARAM, BOOL* pfEaten)
 {
+    if (!pfEaten) return E_INVALIDARG;
     *pfEaten = HandleKeyDown(pic, wParam, /*apply*/ false) ? TRUE : FALSE;
     return S_OK;
 }
 
 STDMETHODIMP CTextService::OnKeyDown(ITfContext* pic, WPARAM wParam, LPARAM, BOOL* pfEaten)
 {
+    if (!pfEaten) return E_INVALIDARG;
     *pfEaten = HandleKeyDown(pic, wParam, /*apply*/ true) ? TRUE : FALSE;
     return S_OK;
 }
 
-STDMETHODIMP CTextService::OnTestKeyUp(ITfContext*, WPARAM, LPARAM, BOOL* pfEaten) { *pfEaten = FALSE; return S_OK; }
-STDMETHODIMP CTextService::OnKeyUp(ITfContext*, WPARAM, LPARAM, BOOL* pfEaten)     { *pfEaten = FALSE; return S_OK; }
-STDMETHODIMP CTextService::OnPreservedKey(ITfContext*, REFGUID, BOOL* pfEaten)     { *pfEaten = FALSE; return S_OK; }
+STDMETHODIMP CTextService::OnTestKeyUp(ITfContext*, WPARAM, LPARAM, BOOL* pfEaten)
+{
+    if (!pfEaten) return E_INVALIDARG;
+    *pfEaten = FALSE;
+    return S_OK;
+}
+STDMETHODIMP CTextService::OnKeyUp(ITfContext*, WPARAM, LPARAM, BOOL* pfEaten)
+{
+    if (!pfEaten) return E_INVALIDARG;
+    *pfEaten = FALSE;
+    return S_OK;
+}
+STDMETHODIMP CTextService::OnPreservedKey(ITfContext*, REFGUID, BOOL* pfEaten)
+{
+    if (!pfEaten) return E_INVALIDARG;
+    *pfEaten = FALSE;
+    return S_OK;
+}
 
 // ---- ITfCompositionSink -----------------------------------------------------
 // Inserts are committed directly, so there is no persistent composition to

@@ -212,6 +212,7 @@ if(AUK_BUILD_TESTS)
         tests/test_hardening.cpp
         tests/test_buildinfo.cpp
         tests/test_designer.cpp
+        tests/test_remediation.cpp
     )
     target_link_libraries(auk_tests PRIVATE auk_core)
     target_include_directories(auk_tests PRIVATE src)

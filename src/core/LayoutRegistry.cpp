@@ -1,6 +1,7 @@
 #include "LayoutRegistry.hpp"
 #include "LayoutParser.hpp"
 #include "LayoutValidator.hpp"
+#include "PathUtf8.hpp"
 
 #include <filesystem>
 #include <algorithm>
@@ -27,10 +28,11 @@ size_t LayoutRegistry::scan(const std::string& directory)
     // Whole scan is exception-safe: a bad entry is skipped, never fatal.
     try {
         std::error_code ec;
-        if (!fs::exists(directory, ec) || !fs::is_directory(directory, ec))
+        const fs::path dirPath = pathFromUtf8(directory);
+        if (!fs::exists(dirPath, ec) || !fs::is_directory(dirPath, ec))
             return 0;
 
-        for (const auto& entry : fs::directory_iterator(directory, ec)) {
+        for (const auto& entry : fs::directory_iterator(dirPath, ec)) {
             if (ec) break;
             std::error_code fec;
             if (!entry.is_regular_file(fec) || fec) continue;
@@ -38,8 +40,8 @@ size_t LayoutRegistry::scan(const std::string& directory)
             if (p.extension() != ".json") continue;
 
             LayoutInfo info;
-            info.path = p.string();
-            info.id   = p.stem().string();
+            info.path = pathToUtf8(p);
+            info.id   = pathToUtf8(p.stem());
             info.name = info.id;
             if (!safeId(info.id))
                 continue; // reject ids that could escape the directory

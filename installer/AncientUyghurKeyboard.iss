@@ -5,13 +5,14 @@
 ; upgrades. User configuration and layouts live in %APPDATA% and are never
 ; touched by (un)install, so settings survive upgrades and removal.
 ;
-; Build:  iscc /DAppVersion=1.0.0 /DSourceDir=..\dist installer\AncientUyghurKeyboard.iss
+; Build:  iscc /DAppVersion=1.1.3 /DSourceDir=..\dist installer\AncientUyghurKeyboard.iss
 ;   AppVersion : version string (defaults below; CI passes the VERSION file).
-;   SourceDir  : folder containing AncientUyghurKeyboard.exe, layouts\,
-;                LICENSE, README.md (defaults to ..\dist).
+;   SourceDir  : folder containing AncientUyghurKeyboard.exe,
+;                AncientUyghurDesigner.exe, AncientUyghurTsf.dll,
+;                layouts\, fonts\, LICENSE, README.md (defaults to ..\dist).
 
 #ifndef AppVersion
-  #define AppVersion "1.0.0"
+  #define AppVersion "1.1.3"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\dist"
@@ -19,6 +20,8 @@
 
 #define AppName "Ancient Uyghur Keyboard"
 #define AppExeName "AncientUyghurKeyboard.exe"
+#define DesignerExeName "AncientUyghurDesigner.exe"
+#define TsfDllName "AncientUyghurTsf.dll"
 #define AppPublisher "Ancient Uyghur Keyboard Project"
 #define AppURL "https://github.com/KutadguBilim/AncientUyghurKeyboard"
 
@@ -69,17 +72,21 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "startupicon"; Description: "Start Ancient Uyghur Keyboard automatically when I sign in"; GroupDescription: "Startup:"; Flags: unchecked
 
 [Files]
-Source: "{#SourceDir}\{#AppExeName}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#SourceDir}\layouts\*";     DestDir: "{app}\layouts"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#SourceDir}\LICENSE";       DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
-Source: "{#SourceDir}\README.md";     DestDir: "{app}"; DestName: "README.md";   Flags: ignoreversion
+Source: "{#SourceDir}\{#AppExeName}";      DestDir: "{app}";         Flags: ignoreversion
+Source: "{#SourceDir}\{#DesignerExeName}"; DestDir: "{app}";         Flags: ignoreversion
+Source: "{#SourceDir}\{#TsfDllName}";      DestDir: "{app}";         Flags: ignoreversion
+Source: "{#SourceDir}\layouts\*";          DestDir: "{app}\layouts"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\fonts\*";            DestDir: "{app}\fonts";   Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\LICENSE";            DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
+Source: "{#SourceDir}\README.md";          DestDir: "{app}"; DestName: "README.md";   Flags: ignoreversion
 
 [Icons]
-Name: "{group}\{#AppName}";            Filename: "{app}\{#AppExeName}"
+Name: "{group}\{#AppName}";                 Filename: "{app}\{#AppExeName}"
+Name: "{group}\{#AppName} Layout Designer"; Filename: "{app}\{#DesignerExeName}"
 Name: "{group}\{cm:UninstallProgram,{#AppName}}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#AppName}";      Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
+Name: "{autodesktop}\{#AppName}";           Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
 ; Optional run-at-sign-in shortcut in the user's Startup folder.
-Name: "{userstartup}\{#AppName}";      Filename: "{app}\{#AppExeName}"; Tasks: startupicon
+Name: "{userstartup}\{#AppName}";           Filename: "{app}\{#AppExeName}"; Tasks: startupicon
 
 [Run]
 Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
@@ -87,9 +94,3 @@ Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#AppName}}"; F
 ; NOTE: no [UninstallDelete]. User data under %APPDATA%\AncientUyghurKeyboard
 ; (config.ini, app.log, installed_version.txt, user layouts) is intentionally
 ; left in place so settings and custom layouts survive uninstall/reinstall.
-;
-; Upgrade handling is Inno Setup's standard AppId-based mechanism: the stable
-; AppId above lets Setup detect and replace a previous install in place. The
-; application itself additionally classifies first-run/upgrade/downgrade at
-; launch (see InstallationDetector) and preserves settings accordingly, so no
-; custom install-time version logic is required here.

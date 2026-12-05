@@ -70,10 +70,11 @@ inline std::u32string utf8ToUtf32(const std::string& s)
         unsigned char c = static_cast<unsigned char>(s[i]);
         char32_t cp;
         int extra;
-        if (c < 0x80)        { cp = c;         extra = 0; }
-        else if ((c >> 5) == 0x6) { cp = c & 0x1F; extra = 1; }
-        else if ((c >> 4) == 0xE) { cp = c & 0x0F; extra = 2; }
-        else if ((c >> 3) == 0x1E){ cp = c & 0x07; extra = 3; }
+        char32_t minCp;
+        if (c < 0x80)             { cp = c;         extra = 0; minCp = 0x0; }
+        else if ((c >> 5) == 0x6) { cp = c & 0x1F;  extra = 1; minCp = 0x80; }
+        else if ((c >> 4) == 0xE) { cp = c & 0x0F;  extra = 2; minCp = 0x800; }
+        else if ((c >> 3) == 0x1E){ cp = c & 0x07;  extra = 3; minCp = 0x10000; }
         else { out += kReplacement; ++i; continue; }
 
         if (i + static_cast<size_t>(extra) >= n) { out += kReplacement; break; }
@@ -87,8 +88,8 @@ inline std::u32string utf8ToUtf32(const std::string& s)
             // Malformed continuation byte: emit one U+FFFD and resync at i+1.
             out += kReplacement; ++i; continue;
         }
-        if (!isValidScalar(cp)) {
-            // Structurally complete but illegal (surrogate/overlong/out-of-range):
+        if (cp < minCp || !isValidScalar(cp)) {
+            // Structurally complete but illegal (overlong / surrogate / out-of-range):
             // consume the whole attempted sequence as a single U+FFFD.
             out += kReplacement; i += static_cast<size_t>(extra) + 1; continue;
         }
@@ -135,7 +136,15 @@ inline std::u16string utf32ToUtf16(const std::u32string& s)
 }
 
 // Number of UTF-16 code units a codepoint occupies (1 or 2). Useful for
-// computing how many Backspaces a target application needs to delete it.
+// computing UTF-16 range lengths (e.g. TSF ITfRange::ShiftStart).
 inline int utf16Length(char32_t cp) { return (isValidScalar(cp) && cp > 0xFFFF) ? 2 : 1; }
+
+// Total UTF-16 code units occupied by a UTF-32 string.
+inline int utf16Length(const std::u32string& s)
+{
+    int total = 0;
+    for (char32_t cp : s) total += utf16Length(cp);
+    return total;
+}
 
 } // namespace core::unicode

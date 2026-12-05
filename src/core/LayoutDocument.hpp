@@ -46,6 +46,8 @@ public:
     // ---- Key editing ----
     // Set (or clear, when action.kind==None) one modifier level of one key.
     void setKeyAction(unsigned vk, Level level, const KeyAction& action);
+    // Replace all four modifier levels of one key as a single undoable edit.
+    void setKeyDef(unsigned vk, const KeyDef& def);
     // Remove a key entirely.
     void clearKey(unsigned vk);
 

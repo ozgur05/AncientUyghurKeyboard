@@ -11,6 +11,7 @@ std::string WideToUtf8(const std::wstring& w)
 {
     if (w.empty()) return {};
     int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+    if (n <= 0) return {};
     std::string s(static_cast<size_t>(n), '\0');
     WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), s.data(), n, nullptr, nullptr);
     return s;
@@ -20,6 +21,7 @@ std::wstring Utf8ToWide(const std::string& s)
 {
     if (s.empty()) return {};
     int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0);
+    if (n <= 0) return {};
     std::wstring w(static_cast<size_t>(n), L'\0');
     MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), w.data(), n);
     return w;
@@ -64,6 +66,8 @@ std::wstring Config::LayoutPath() const { return LayoutsDir() + L"\\" + m_layout
 
 void Config::Load()
 {
+    m_extra.clear();
+
     // std::filesystem::path accepts a wide (UTF-16) path on both MSVC and
     // libstdc++/MinGW; a bare std::wstring only works on MSVC's extension.
     std::ifstream in(std::filesystem::path(ConfigPath()), std::ios::binary);
@@ -80,6 +84,7 @@ void Config::Load()
         if (eq == std::string::npos) continue;
         std::string key = Trim(s.substr(0, eq));
         std::string val = Trim(s.substr(eq + 1));
+        if (key.empty()) continue;
 
         if (key == "enabled") {
             m_enabled = (val == "1" || val == "true");
@@ -91,14 +96,17 @@ void Config::Load()
             else if (val == "warn")  m_logLevel = LogLevel::Warn;
             else if (val == "error") m_logLevel = LogLevel::Error;
             else if (val == "off")   m_logLevel = LogLevel::Off;
+        } else {
+            // Preserve unknown / future-version / migrated keys verbatim.
+            m_extra[key] = val;
         }
     }
 }
 
 void Config::Save() const
 {
-    std::ofstream out(std::filesystem::path(ConfigPath()), std::ios::binary | std::ios::trunc);
-    if (!out.is_open()) return;
+    const std::wstring dst = ConfigPath();
+    const std::wstring tmp = dst + L".tmp";
 
     const char* lvl = "info";
     switch (m_logLevel) {
@@ -109,8 +117,27 @@ void Config::Save() const
         case LogLevel::Off:   lvl = "off";   break;
     }
 
-    out << "# AncientUyghurKeyboard configuration\n";
-    out << "enabled="   << (m_enabled ? "1" : "0") << "\n";
-    out << "layout="    << WideToUtf8(m_layoutName) << "\n";
-    out << "log_level=" << lvl << "\n";
+    {
+        std::ofstream out(std::filesystem::path(tmp), std::ios::binary | std::ios::trunc);
+        if (!out.is_open()) return;
+
+        out << "# AncientUyghurKeyboard configuration\n";
+        out << "enabled="   << (m_enabled ? "1" : "0") << "\n";
+        out << "layout="    << WideToUtf8(m_layoutName) << "\n";
+        out << "log_level=" << lvl << "\n";
+        for (const auto& [k, v] : m_extra)
+            out << k << "=" << v << "\n";
+        out.flush();
+        if (!out.good()) {
+            out.close();
+            DeleteFileW(tmp.c_str());
+            return;
+        }
+    }
+
+    // Atomically replace config.ini so a crash mid-write cannot corrupt it.
+    if (!MoveFileExW(tmp.c_str(), dst.c_str(),
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileW(tmp.c_str());
+    }
 }

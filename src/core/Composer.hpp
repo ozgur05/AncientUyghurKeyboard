@@ -1,15 +1,15 @@
 // Composer.hpp — stateful text composition over a KeyboardLayout.
 //
-// Turns physical key events into edit operations: how many Backspaces to send
-// and which codepoints to insert. It owns the dead-key state machine, ligature
-// collapsing, and NFC reconciliation.
+// Turns physical key events into edit operations: how many Backspaces / UTF-16
+// code units to delete and which codepoints to insert. It owns the dead-key
+// state machine, ligature collapsing, and NFC reconciliation.
 //
 // RECONCILIATION MODEL (and its honest limits): because a hook-based keyboard
 // cannot read the target application's buffer, the Composer keeps its own
 // window of recently emitted codepoints. When normalization or a ligature must
-// rewrite text that was already emitted, it emits Backspaces to delete the
-// changed tail and re-emits the corrected form. This is best-effort and
-// editor-dependent (a Backspace is assumed to delete exactly one codepoint).
+// rewrite text that was already emitted, it computes BOTH:
+//   - backspaces:      number of Unicode code points removed (for VK_BACK)
+//   - backspacesUtf16: number of UTF-16 code units removed (for TSF ShiftStart)
 // The window resets on word boundaries and on reset().
 #pragma once
 
@@ -26,11 +26,12 @@ struct KeyInput {
 };
 
 struct EmitOp {
-    bool           suppress   = false; // true => swallow the original key event
-    int            backspaces = 0;     // Backspaces to send before `insert`
-    std::u32string insert;             // codepoints to inject
+    bool           suppress        = false; // true => swallow the original key event
+    int            backspaces      = 0;     // Unicode code points to delete (VK_BACK)
+    int            backspacesUtf16 = 0;     // UTF-16 code units to delete (TSF ShiftStart)
+    std::u32string insert;                  // codepoints to inject
 
-    bool empty() const { return backspaces == 0 && insert.empty(); }
+    bool empty() const { return backspaces == 0 && backspacesUtf16 == 0 && insert.empty(); }
 };
 
 class Composer {
@@ -40,6 +41,12 @@ public:
 
     // Process one key-down. Returns the edit to apply.
     EmitOp process(const KeyInput& in);
+
+    // Notify the composer that a non-eaten keystroke passed directly to the
+    // host application (used by TSF OnTestKeyDown when returning *pfEaten=FALSE
+    // so m_recent stays synchronized across Backspace, Space, Enter, Tab,
+    // arrows, Home, End, Delete, and other cursor-moving keys).
+    void notifyPassThroughKey(unsigned vk);
 
     // Clear all composition state (call on focus change / layout reload).
     void reset();

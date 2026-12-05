@@ -103,6 +103,21 @@ void LayoutDocument::setKeyAction(unsigned vk, Level level, const KeyAction& act
     else           m_layout.removeKey(vk);
 }
 
+void LayoutDocument::setKeyDef(unsigned vk, const KeyDef& inputDef)
+{
+    pushUndo();
+    KeyDef def = inputDef;
+    def.cased = vk::isLetter(vk);
+    for (auto& lvl : def.levels)
+        if (def.cased && lvl.kind == ActionKind::Emit) lvl.cased = true;
+
+    bool anyMapped = false;
+    for (const auto& lvl : def.levels)
+        if (lvl.kind != ActionKind::None) { anyMapped = true; break; }
+    if (anyMapped) m_layout.setKey(vk, def);
+    else           m_layout.removeKey(vk);
+}
+
 void LayoutDocument::clearKey(unsigned vk)
 {
     pushUndo();

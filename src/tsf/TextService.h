@@ -8,11 +8,6 @@
 // Keystrokes are translated into core::KeyInput and run through the shared,
 // unit-tested core::Composer; the resulting edits are applied to the focused
 // document through a TSF edit session (see EditSession.*).
-//
-// We implement the base ITfTextInputProcessor (activation via Activate) rather
-// than the Ex variant: the base interface is present on every SDK (including
-// MinGW's msctf.h) and is fully sufficient — ActivateEx only adds optional
-// activation flags we do not need.
 #pragma once
 
 #include "Globals.h"
@@ -65,10 +60,9 @@ private:
     void UninitThreadMgrEventSink();
     void LoadLayout();
 
-    // Shared handler for real + test key-down. When `apply` is false it only
-    // predicts whether the key would be eaten (used by OnTestKeyDown) and does
-    // not mutate composer state or the document.
+    // Shared handler for real + test key-down.
     bool HandleKeyDown(ITfContext* pic, WPARAM wParam, bool apply);
+    bool ApplyEdit(ITfContext* pic, const core::EmitOp& op);
     static bool IsModifierVk(unsigned vk);
 
     LONG              m_cRef;

@@ -1,6 +1,7 @@
 // Config.h — persisted user settings (simple key=value file, no dependencies).
 #pragma once
 
+#include <map>
 #include <string>
 #include "Logger.h"
 
@@ -8,7 +9,7 @@ class Config {
 public:
     // Load from disk (creating defaults if the file is missing).
     void Load();
-    // Persist current values to disk.
+    // Persist current values to disk (preserving any unrecognized keys).
     void Save() const;
 
     bool         Enabled()   const { return m_enabled; }
@@ -37,4 +38,7 @@ private:
     std::wstring m_layoutName = L"old_uyghur";
     LogLevel     m_logLevel   = LogLevel::Info;
     std::wstring m_dataRoot;   // empty => AppDataDir()
+
+    // Unrecognized key=value entries loaded from config.ini, preserved on Save().
+    std::map<std::string, std::string> m_extra;
 };

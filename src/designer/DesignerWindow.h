@@ -28,6 +28,7 @@ private:
     // Commands.
     void OnCommand(int id);
     void DoNew(); void DoOpen(); void DoImport(); bool DoSave(); bool DoSaveAs();
+    bool SaveToPath(const std::wstring& path);
     void DoExport(); void DoEditSelectedKey(); void DoMetadata(); void DoDuplicate();
     void RefreshValidation();
     void RefreshTitle();

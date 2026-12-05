@@ -32,7 +32,7 @@ public:
 private:
     static LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam);
     bool HandleKeyDown(const KBDLLHOOKSTRUCT& info);
-    void SendEdits(const core::EmitOp& op);
+    void SendEdits(const core::EmitOp& op, const KBDLLHOOKSTRUCT* trailingKey = nullptr);
 
     static KeyboardEngine* s_instance;
 
