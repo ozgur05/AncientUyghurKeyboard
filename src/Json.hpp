@@ -214,7 +214,6 @@ private:
                 if (c == '-' || (c >= '0' && c <= '9')) return parseNumber();
                 fail(std::string("unexpected character '") + c + "'");
         }
-        return Value(); // unreachable
     }
 
     Value parseObject() {
@@ -357,13 +356,11 @@ private:
         if (m_s.compare(m_pos, 4, "true") == 0)  { m_pos += 4; m_col += 4; return Value(true); }
         if (m_s.compare(m_pos, 5, "false") == 0) { m_pos += 5; m_col += 5; return Value(false); }
         fail("invalid literal");
-        return Value(); // unreachable
     }
 
     Value parseNull() {
         if (m_s.compare(m_pos, 4, "null") == 0) { m_pos += 4; m_col += 4; return Value(nullptr); }
         fail("invalid literal");
-        return Value(); // unreachable
     }
 };
 
