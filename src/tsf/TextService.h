@@ -11,8 +11,11 @@
 #pragma once
 
 #include "Globals.h"
+#include "../win/WinPaths.h"
 #include "../core/KeyboardLayoutManager.hpp"
 #include "../core/Composer.hpp"
+
+#include <string>
 
 class CTextService final : public ITfTextInputProcessor,
                            public ITfThreadMgrEventSink,
@@ -48,7 +51,6 @@ public:
     // ITfCompositionSink
     STDMETHODIMP OnCompositionTerminated(TfEditCookie ecWrite, ITfComposition* pComposition) override;
 
-    // Called by the edit session to reach the client id.
     TfClientId ClientId() const { return m_clientId; }
 
 private:
@@ -58,19 +60,40 @@ private:
     void UninitKeyEventSink();
     bool InitThreadMgrEventSink();
     void UninitThreadMgrEventSink();
-    void LoadLayout();
+
+    void InitSharedState();
+    void UninitSharedState();
+    void SetSharedFocus(bool focused);
+
+    void LoadOrReloadLayout(bool force);
+    std::string ReadPreferredLayoutId() const;
+    std::wstring ResolveLayoutsDirectory() const;
 
     // Shared handler for real + test key-down.
-    bool HandleKeyDown(ITfContext* pic, WPARAM wParam, bool apply);
+    bool HandleKeyDown(ITfContext* pic, WPARAM wParam, LPARAM lParam, bool apply);
     bool ApplyEdit(ITfContext* pic, const core::EmitOp& op);
     static bool IsModifierVk(unsigned vk);
 
     LONG              m_cRef;
-    ITfThreadMgr*     m_pThreadMgr = nullptr;
-    TfClientId        m_clientId   = TF_CLIENTID_NULL;
+    ITfThreadMgr*     m_pThreadMgr      = nullptr;
+    TfClientId        m_clientId        = TF_CLIENTID_NULL;
     DWORD             m_threadMgrCookie = TF_INVALID_COOKIE;
+
+    HANDLE                 m_sharedMap   = nullptr;
+    win::SharedInputState* m_sharedState = nullptr;
+
+    std::wstring                m_dataRoot;
+    std::wstring                m_configPath;
+    std::wstring                m_layoutsDir;
+    std::wstring                m_activeLayoutPath;
+    FILETIME                    m_configWriteTime     = {};
+    FILETIME                    m_layoutsDirWriteTime = {};
+    FILETIME                    m_layoutFileWriteTime = {};
+    ULONGLONG                   m_lastReloadCheckTick = 0;
 
     core::KeyboardLayoutManager m_manager;
     core::Composer              m_composer;
     bool                        m_haveLayout = false;
+    bool                        m_eatenVk[256] = {};
+    LPARAM                      m_lastTestBackLParam = 0;
 };

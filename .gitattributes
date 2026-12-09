@@ -21,6 +21,9 @@ VERSION text
 
 # Binary assets — never touch line endings, never diff as text.
 *.ico binary
+*.ttf binary
+*.otf binary
 *.png binary
 *.exe binary
+*.dll binary
 *.zip binary

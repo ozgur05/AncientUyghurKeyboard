@@ -4,6 +4,25 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] — 2026-12-09
+
+### Added
+- **Bundled `Qocho Old Uyghur Regular v1.001` (`fonts/QochoOldUyghur-Regular.ttf`)** — complete 109-glyph OpenType typeface with `init`/`medi`/`fina`/`rclt`/`rlig`/`dlig`/`salt`/`dist` and full `abvm`/`blwm`/`mark` GPOS mark anchoring, plus an installer checkbox task (`{autofonts}`) and private GDI loading in Layout Designer.
+- **`AltGr + Space` → `U+00A0` (No-Break Space)** in both `old_uyghur.json` (`v7`) and `old_uyghur_qwerty.json` (`v4`) for 100% `QochoOldUyghur-Regular v1.001` codepoint coverage.
+- **Branded multi-size RGBA icon (`src/app.ico`)** rendered from `QochoOldUyghur-Regular v1.001` vector outlines and embedded in the tray app, Layout Designer, TSF Language Bar profile, and Setup installer, plus badged **emerald ON** / **dimmed OFF** tray icons.
+- **Global toggle shortcut (`Ctrl+Shift+U`)** configurable via `toggle_hotkey=` in `config.ini`, plus **Run at Sign-in**, **Open Layouts Folder**, **Preview / Install Qocho Font…**, and **About…** tray menu items.
+- **TSF config & live hot-reload + Hook/TSF coexistence** — `AncientUyghurTsf.dll` now reads `config.ini`, honors `portable.ini`, falls back to bundled layouts beside the DLL, hot-reloads on layout switch/save, and coordinates with `AncientUyghurKeyboard.exe` so the global hook yields automatically when TSF owns focus.
+- **TSF mouse-click document protection** — `EmitOp::expectedDelete` and `EmitOp::rawCommit` allow `CEditSession::DoEditSession` to verify preceding UTF-16 text before deleting, preventing host text corruption if the caret moved externally.
+- **Locale-independent `core::ascii` (`src/core/Ascii.hpp`)**, `VK_OEM_102` (`0xE2`) ISO key support, expanded `UnicodeNames` shaping/Manichaean table, and 10 new v1.2.0 regression test suites (`tests/test_v120.cpp`).
+
+### Fixed
+- **Repeated `AltGr` keystrokes & `SC_KEYMENU` menu-bar activation** — `KeyboardEngine` now tracks non-injected hardware modifier state (instead of reading `GetAsyncKeyState()` after synthetic `KEYEVENTF_KEYUP`), suppresses matching `WM_KEYUP` for swallowed keys, and masks restored `Alt` presses with `VK 0xFF`.
+- **`Ctrl+Alt+<key>` shortcuts swallowed** — unmapped `AltGr` levels in `KeyboardLayout::resolve()` now return `nullptr` instead of falling back to `Base`.
+- **Focus-change composition leakage & Explorer restart tray loss** — added out-of-context `WinEvent` focus hooks, top-level hidden window `TaskbarCreated` recovery, `WM_ENDSESSION` config persistence, pre-`Init` startup log buffering, log rotation, and downgrade version-marker preservation.
+- **Layout Designer literal key editing, Live Preview, ISO geometry & Unicode search** — fixed `KeyEditDialog` turning `"0"` into `U+0000` (`NUL`) or dropping `"/"`, rewrote Live Preview on `WM_KEYDOWN`/`WM_SYSKEYDOWN` with automatic global-hook bypass for Designer windows, fixed duplicate `OEM_5` on ISO (`VK_OEM_102`) and ISO Enter alignment, double-buffered the canvas, rendered shaping badges (`ZWNJ`, `ZWJ`, `NBSP`) and `U+25CC`-anchored combining marks, centered modal dialogs without swallowing `WM_QUIT`, and fixed short alphabetic queries (`"a"`, `"b"`, `"be"`) in `UnicodeNames::search()`.
+- **UTF-8 BOM & Turkish/European C-locale parsing bugs** — `Json.hpp` now strips leading UTF-8 BOM (`EF BB BF`) and parses numbers in `std::locale::classic()`, while `VirtualKeys.hpp` and `UnicodeNames.cpp` use locale-independent ASCII folding.
+- **Duplicate `meta.id` collisions in `LayoutRegistry`** — disambiguates multiple `.json` files sharing the same `meta.id` and matches `.JSON` extensions case-insensitively.
+
 ## [1.1.3] — 2026-11-27
 
 ### Fixed
@@ -133,6 +152,7 @@ an optional native TSF IME. No Python/.NET/Java or external runtime.
 - The Layout Designer GUI and the TSF DLL are compile/link-verified; their
   interactive/registered runtime behavior should be validated on target Windows.
 
+[1.2.0]: https://github.com/ozgur05/AncientUyghurKeyboard/releases/tag/v1.2.0
 [1.1.3]: https://github.com/ozgur05/AncientUyghurKeyboard/releases/tag/v1.1.3
 [1.1.1]: https://github.com/ozgur05/AncientUyghurKeyboard/releases/tag/v1.1.1
 [1.1.0]: https://github.com/ozgur05/AncientUyghurKeyboard/releases/tag/v1.1.0

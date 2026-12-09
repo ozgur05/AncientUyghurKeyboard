@@ -1,16 +1,16 @@
 {
-  // Ancient (Old) Uyghur – POSITIONAL (QWERTY-order) layout – COMPLETE edition (v1.1.1).
+  // Ancient (Old) Uyghur – POSITIONAL (QWERTY-order) layout – COMPLETE edition (v1.2.0).
   // All 26 Old Uyghur codepoints (U+10F70..U+10F89) + Manichaean Double Dot (U+10AF2)
-  // + ZWJ (U+200D), ZWNJ (U+200C), Tatweel (U+0640), and Dotted Circle (U+25CC)
-  // for 100% QochoOldUyghur-Regular v1.000 parity.
+  // + ZWJ (U+200D), ZWNJ (U+200C), Tatweel (U+0640), Dotted Circle (U+25CC), and
+  // No-Break Space (U+00A0) for 100% QochoOldUyghur-Regular v1.001 parity.
 
   "meta": {
     "id": "old_uyghur_qwerty",
     "name": "Old Uyghur (QWERTY Complete)",
     "language": "oui",
-    "description": "Complete positional Old Uyghur layout in QWERTY key order with full shaping controls, U+10AF2, and U+25CC",
+    "description": "Complete positional Old Uyghur layout in QWERTY key order with full shaping controls, U+10AF2, U+25CC, and NBSP",
     "author": "KutadguBilim",
-    "version": 3
+    "version": 4
   },
 
   "behavior": {
@@ -54,9 +54,11 @@
     "OEM_1": { "base": "U+10F88", "shift": "U+10F89", "altgr": "U+10AF2" },
 
     // Text-shaping controls & compose trigger on AltGr layer (single unique OEM_2 entry)
-    //   AltGr+-  = ZWNJ (U+200C)
-    //   AltGr+=  = ZWJ  (U+200D)
-    //   AltGr+/  = COMPOSE trigger
+    //   AltGr+Space = NO-BREAK SPACE (U+00A0)
+    //   AltGr+-     = ZWNJ (U+200C)
+    //   AltGr+=     = ZWJ  (U+200D)
+    //   AltGr+/     = COMPOSE trigger
+    "Space":      { "altgr": "U+00A0" },
     "OEM_MINUS":  { "base": "-", "shift": "_", "altgr": "U+200C" },
     "OEM_PLUS":   { "base": "=", "shift": "+", "altgr": "U+200D" },
     "OEM_COMMA":  { "base": "U+10F82", "shift": "<" },

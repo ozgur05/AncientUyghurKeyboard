@@ -17,7 +17,23 @@ permissions:
 
 jobs:
   # ---------------------------------------------------------------------------
-  # 1. Build (Debug + Release) and run the unit tests on both configurations.
+  # 1. Portable core tests under GCC C++20 + ASan/UBSan (-Wall -Wextra -Werror).
+  # ---------------------------------------------------------------------------
+  sanitizers:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build + run core test suite with ASan & UBSan
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -g \
+            -Isrc -DAUK_GIT_HASH='"ci"' -DAUK_BUILD_NUMBER='"${{ github.run_number }}"' \
+            src/core/*.cpp tests/*.cpp -o ./auk_tests
+          ./auk_tests
+
+  # ---------------------------------------------------------------------------
+  # 2. Build (Debug + Release) and run the unit tests on Windows (MSVC /W4 /WX).
   # ---------------------------------------------------------------------------
   build:
     runs-on: windows-2022
@@ -32,7 +48,7 @@ jobs:
           fetch-depth: 0   # full history so git describe / short hash work
 
       - name: Configure (CMake, MSVC)
-        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DAUK_WERROR=ON
 
       - name: Build
         run: cmake --build build --config ${{ matrix.config }}
@@ -41,7 +57,7 @@ jobs:
         run: ctest --test-dir build -C ${{ matrix.config }} --output-on-failure
 
   # ---------------------------------------------------------------------------
-  # 2. Static-analysis / quality gate (advisory: does not block the build).
+  # 3. Static-analysis / quality gate (advisory: does not block the build).
   # ---------------------------------------------------------------------------
   quality:
     runs-on: windows-2022
@@ -62,12 +78,12 @@ jobs:
           Write-Host "cppcheck completed (advisory)."
 
   # ---------------------------------------------------------------------------
-  # 3. Package: sign binaries BEFORE packaging, build installer + ZIPs +
+  # 4. Package: sign binaries BEFORE packaging, build installer + ZIPs +
   #    checksums, verify every artifact, and (on tags) publish GitHub Release.
   # ---------------------------------------------------------------------------
   package:
     runs-on: windows-2022
-    needs: [ build ]
+    needs: [ sanitizers, build ]
     permissions:
       contents: write   # required for the tag-triggered GitHub Release step
     steps:
@@ -86,13 +102,13 @@ jobs:
 
       - name: Configure + build Release
         run: |
-          cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DAUK_WERROR=ON
           cmake --build build --config Release
 
       - name: Test Release
         run: ctest --test-dir build -C Release --output-on-failure
 
-      - name: Stage dist (all distributable binaries, layouts, and font)
+      - name: Stage dist (all distributable binaries, layouts, and fonts)
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -219,12 +235,17 @@ jobs:
         shell: pwsh
         run: |
           $ver = "${{ steps.ver.outputs.version }}"
-          $prev = git describe --tags --abbrev=0 --always HEAD^ 2>$null
-          "# Ancient Uyghur Keyboard $ver" | Out-File ReleaseNotes.md -Encoding utf8
-          "" | Out-File ReleaseNotes.md -Append -Encoding utf8
-          "## Changes" | Out-File ReleaseNotes.md -Append -Encoding utf8
-          if ($prev) { $range = "$prev..HEAD" } else { $range = "HEAD" }
-          git log --pretty=format:"- %s (%h)" $range | Out-File ReleaseNotes.md -Append -Encoding utf8
+          $notesFile = "docs/RELEASE_NOTES_$ver.md"
+          if (Test-Path $notesFile) {
+            Copy-Item $notesFile ReleaseNotes.md -Force
+          } else {
+            $prev = git describe --tags --abbrev=0 --always HEAD^ 2>$null
+            "# Ancient Uyghur Keyboard $ver" | Out-File ReleaseNotes.md -Encoding utf8
+            "" | Out-File ReleaseNotes.md -Append -Encoding utf8
+            "## Changes" | Out-File ReleaseNotes.md -Append -Encoding utf8
+            if ($prev) { $range = "$prev..HEAD" } else { $range = "HEAD" }
+            git log --pretty=format:"- %s (%h)" $range | Out-File ReleaseNotes.md -Append -Encoding utf8
+          }
 
       - name: Checksums
         shell: pwsh

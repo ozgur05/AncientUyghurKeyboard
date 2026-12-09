@@ -65,18 +65,42 @@ ValidationReport LayoutValidator::validate(const KeyboardLayout& layout)
         }
     }
 
-    // 2. Dead keys: at least one composition, and all outputs must be scalar.
+    // 2. Dead keys: at least one composition, and all triggers/outputs must be scalar.
     for (const auto& [id, dk] : layout.deadKeys()) {
         if (dk.compositions.empty())
             rep.warnings.push_back("dead key '" + id + "' has no compositions");
         if (!allScalar(dk.standalone))
             rep.errors.push_back("dead key '" + id + "' standalone is non-scalar");
-        for (const auto& [next, out] : dk.compositions)
+        for (const auto& [next, out] : dk.compositions) {
+            if (!unicode::isValidScalar(next))
+                rep.errors.push_back("dead key '" + id + "' has a non-scalar trigger");
             if (!allScalar(out))
                 rep.errors.push_back("dead key '" + id + "' has a non-scalar output");
+        }
     }
 
-    // 3. Compose sequences: duplicates and prefix ambiguity.
+    // 3. Ligatures: scalar codepoints and cycle warnings.
+    const auto& ligs = layout.ligatures();
+    for (size_t i = 0; i < ligs.size(); ++i) {
+        const auto& l = ligs[i];
+        if (!allScalar(l.sequence) || !allScalar(l.result))
+            rep.errors.push_back("ligature has a non-scalar codepoint");
+        if (l.sequence != l.result && l.result.size() >= l.sequence.size() &&
+            l.result.compare(l.result.size() - l.sequence.size(),
+                             l.sequence.size(), l.sequence) == 0) {
+            rep.warnings.push_back("ligature " + glyphStr(l.sequence) +
+                " -> " + glyphStr(l.result) + " re-triggers itself");
+        }
+        for (size_t j = i + 1; j < ligs.size(); ++j) {
+            if (l.sequence != l.result &&
+                l.sequence == ligs[j].result && l.result == ligs[j].sequence) {
+                rep.warnings.push_back("ligature cycle between " +
+                    glyphStr(l.sequence) + " and " + glyphStr(l.result));
+            }
+        }
+    }
+
+    // 4. Compose sequences: duplicates and prefix ambiguity.
     const auto& seqs = layout.composeSequences();
     std::set<std::u32string> seen;
     for (const auto& s : seqs) {

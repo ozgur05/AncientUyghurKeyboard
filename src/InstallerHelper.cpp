@@ -2,57 +2,26 @@
 #include "VersionManager.h"
 #include "AutoMigration.h"
 #include "Logger.h"
+#include "win/WinPaths.h"
 
 #include <windows.h>
-#include <shlobj.h>
 #include <filesystem>
 
 namespace fs = std::filesystem;
 
-namespace {
-std::string WideToUtf8(const std::wstring& w)
-{
-    if (w.empty()) return {};
-    int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
-    std::string s(static_cast<size_t>(n), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), s.data(), n, nullptr, nullptr);
-    return s;
-}
-std::wstring Utf8ToWide(const std::string& s)
-{
-    if (s.empty()) return {};
-    int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0);
-    std::wstring w(static_cast<size_t>(n), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), w.data(), n);
-    return w;
-}
-} // namespace
-
 std::wstring InstallerHelper::ExeDir()
 {
-    wchar_t buf[MAX_PATH] = { 0 };
-    GetModuleFileNameW(nullptr, buf, MAX_PATH);
-    std::wstring path(buf);
-    size_t slash = path.find_last_of(L"\\/");
-    return (slash == std::wstring::npos) ? L"." : path.substr(0, slash);
+    return win::ModuleDir(nullptr);
 }
 
 std::wstring InstallerHelper::AppDataDir()
 {
-    wchar_t* raw = nullptr;
-    std::wstring dir;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &raw))) {
-        dir = raw;
-        CoTaskMemFree(raw);
-    }
-    dir += L"\\AncientUyghurKeyboard";
-    return dir;
+    return win::RoamingAppDataDir(false);
 }
 
 bool InstallerHelper::PortableMarkerPresent()
 {
-    std::error_code ec;
-    return fs::exists(fs::path(ExeDir()) / L"portable.ini", ec);
+    return win::IsPortableForModule(nullptr);
 }
 
 InstallerHelper::Result InstallerHelper::Startup()
@@ -65,8 +34,8 @@ InstallerHelper::Result InstallerHelper::Startup()
 
     // Resolve the writable data root via the portable-aware core rule.
     const std::string rootUtf8 = core::InstallationDetector::chooseDataRoot(
-        r.portable, WideToUtf8(exeDir), WideToUtf8(appData));
-    r.dataRoot   = Utf8ToWide(rootUtf8);
+        r.portable, win::WideToUtf8(exeDir), win::WideToUtf8(appData));
+    r.dataRoot   = win::Utf8ToWide(rootUtf8);
     r.layoutsDir = r.dataRoot + L"\\layouts";
 
     const std::wstring markerPath = r.dataRoot + L"\\installed_version.txt";
@@ -90,8 +59,9 @@ InstallerHelper::Result InstallerHelper::Startup()
     p.configPath        = configPath;
     const int actions = AutoMigration::Run(r.status, p);
 
-    // Stamp the current version so the next launch is classified correctly.
-    VersionManager::WriteMarker(markerPath, current);
+    // Stamp the current version unless this is a downgrade (keep higher marker intact).
+    if (r.status.kind != core::LaunchKind::Downgrade)
+        VersionManager::WriteMarker(markerPath, current);
 
     (void)actions; // count is informational; Application logs the outcome
     return r;

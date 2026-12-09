@@ -1,35 +1,54 @@
 #include "TextService.h"
 #include "EditSession.h"
 #include "../core/VirtualKeys.hpp"
+#include "../core/Ascii.hpp"
 
-#include <shlobj.h>
+#include <filesystem>
+#include <fstream>
 #include <new>
-#include <string>
+#include <cstring>
+
+namespace fs = std::filesystem;
 
 namespace {
-// The user layouts directory (same location the keyboard app writes/reads).
-// Returned as UTF-8 and converted via core::pathFromUtf8() (C++20 char8_t)
-// inside LayoutRegistry/LayoutParser so non-ASCII usernames work regardless
-// of the host process's ANSI code page.
-std::string UserLayoutsDirUtf8()
+bool FileWriteTime(const std::wstring& path, FILETIME& out)
 {
-    wchar_t* raw = nullptr;
-    std::wstring dir;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &raw))) {
-        dir = raw;
-        CoTaskMemFree(raw);
+    WIN32_FILE_ATTRIBUTE_DATA fad{};
+    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fad))
+        return false;
+    out = fad.ftLastWriteTime;
+    return true;
+}
+
+bool HasAnyJsonLayout(const std::wstring& dir)
+{
+    std::error_code ec;
+    if (!fs::is_directory(fs::path(dir), ec))
+        return false;
+    for (const auto& entry : fs::directory_iterator(fs::path(dir), ec)) {
+        if (ec) break;
+        std::error_code fec;
+        if (!entry.is_regular_file(fec) || fec) continue;
+        std::wstring ext = entry.path().extension().wstring();
+        if (ext.size() == 5 &&
+            (ext[1] == L'j' || ext[1] == L'J') &&
+            (ext[2] == L's' || ext[2] == L'S') &&
+            (ext[3] == L'o' || ext[3] == L'O') &&
+            (ext[4] == L'n' || ext[4] == L'N')) {
+            return true;
+        }
     }
-    dir += L"\\AncientUyghurKeyboard\\layouts";
-    int n = WideCharToMultiByte(CP_UTF8, 0, dir.c_str(), (int)dir.size(), nullptr, 0, nullptr, nullptr);
-    if (n <= 0) return {};
-    std::string s(static_cast<size_t>(n), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, dir.c_str(), (int)dir.size(), s.data(), n, nullptr, nullptr);
-    return s;
+    return false;
 }
 } // namespace
 
 CTextService::CTextService() : m_cRef(1) { DllAddRef(); }
-CTextService::~CTextService() { DllRelease(); }
+
+CTextService::~CTextService()
+{
+    UninitSharedState();
+    DllRelease();
+}
 
 // ---- IUnknown ---------------------------------------------------------------
 
@@ -50,15 +69,65 @@ STDMETHODIMP CTextService::QueryInterface(REFIID riid, void** ppv)
     return S_OK;
 }
 
-STDMETHODIMP_(ULONG) CTextService::AddRef() { return ++m_cRef; }
-STDMETHODIMP_(ULONG) CTextService::Release()
+STDMETHODIMP_(ULONG) CTextService::AddRef()
 {
-    LONG c = --m_cRef;
-    if (c == 0) delete this;
-    return c;
+    return static_cast<ULONG>(InterlockedIncrement(&m_cRef));
 }
 
-// ---- Activation -------------------------------------------------------------
+STDMETHODIMP_(ULONG) CTextService::Release()
+{
+    LONG c = InterlockedDecrement(&m_cRef);
+    if (c == 0) delete this;
+    return static_cast<ULONG>(c);
+}
+
+// ---- Shared IPC state (coexistence with WH_KEYBOARD_LL hook app) ------------
+
+void CTextService::InitSharedState()
+{
+    if (m_sharedState) return;
+    m_sharedMap = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE,
+                                     0, sizeof(win::SharedInputState), win::kSharedStateName);
+    if (!m_sharedMap) return;
+    const bool existed = (GetLastError() == ERROR_ALREADY_EXISTS);
+    m_sharedState = static_cast<win::SharedInputState*>(
+        MapViewOfFile(m_sharedMap, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(win::SharedInputState)));
+    if (m_sharedState) {
+        if (!existed) {
+            m_sharedState->tsfActiveCount     = 0;
+            m_sharedState->tsfFocusedThreadId = 0;
+        }
+        InterlockedIncrement(&m_sharedState->tsfActiveCount);
+        SetSharedFocus(true);
+    }
+}
+
+void CTextService::SetSharedFocus(bool focused)
+{
+    if (!m_sharedState) return;
+    const LONG tid = static_cast<LONG>(GetCurrentThreadId());
+    if (focused) {
+        InterlockedExchange(&m_sharedState->tsfFocusedThreadId, tid);
+    } else {
+        InterlockedCompareExchange(&m_sharedState->tsfFocusedThreadId, 0, tid);
+    }
+}
+
+void CTextService::UninitSharedState()
+{
+    if (m_sharedState) {
+        SetSharedFocus(false);
+        InterlockedDecrement(&m_sharedState->tsfActiveCount);
+        UnmapViewOfFile(m_sharedState);
+        m_sharedState = nullptr;
+    }
+    if (m_sharedMap) {
+        CloseHandle(m_sharedMap);
+        m_sharedMap = nullptr;
+    }
+}
+
+// ---- Activation & Layout Hot-Reload -----------------------------------------
 
 STDMETHODIMP CTextService::Activate(ITfThreadMgr* ptim, TfClientId tid)
 {
@@ -67,32 +136,125 @@ STDMETHODIMP CTextService::Activate(ITfThreadMgr* ptim, TfClientId tid)
     m_pThreadMgr->AddRef();
     m_clientId = tid;
 
-    LoadLayout();
+    m_dataRoot   = win::ResolveDataRoot(g_hInst);
+    m_configPath = m_dataRoot + L"\\config.ini";
+
+    m_manager.setOnChange([this](const core::KeyboardLayout* l) {
+        m_composer.setLayout(l);
+    });
+    LoadOrReloadLayout(true);
+
     if (!InitThreadMgrEventSink()) { Deactivate(); return E_FAIL; }
     if (!InitKeyEventSink())       { Deactivate(); return E_FAIL; }
+    InitSharedState();
     return S_OK;
 }
 
 STDMETHODIMP CTextService::Deactivate()
 {
+    UninitSharedState();
     UninitKeyEventSink();
     UninitThreadMgrEventSink();
     if (m_pThreadMgr) { m_pThreadMgr->Release(); m_pThreadMgr = nullptr; }
     m_clientId = TF_CLIENTID_NULL;
     m_composer.reset();
+    std::memset(m_eatenVk, 0, sizeof(m_eatenVk));
     return S_OK;
 }
 
-void CTextService::LoadLayout()
+std::string CTextService::ReadPreferredLayoutId() const
 {
-    // Re-point the composer whenever the manager activates a layout.
-    m_manager.setOnChange([this](const core::KeyboardLayout* l) {
-        m_composer.setLayout(l);
-    });
+    std::ifstream in(fs::path(m_configPath), std::ios::binary);
+    if (!in.is_open())
+        return "old_uyghur";
+
+    std::string line;
+    bool first = true;
+    while (std::getline(in, line)) {
+        if (first) {
+            first = false;
+            if (line.size() >= 3 &&
+                static_cast<unsigned char>(line[0]) == 0xEF &&
+                static_cast<unsigned char>(line[1]) == 0xBB &&
+                static_cast<unsigned char>(line[2]) == 0xBF) {
+                line.erase(0, 3);
+            }
+        }
+        std::string s = core::ascii::trim(line);
+        if (s.empty() || s[0] == '#' || s[0] == ';' || s[0] == '[') continue;
+        auto eq = s.find('=');
+        if (eq == std::string::npos) continue;
+        if (core::ascii::trim(s.substr(0, eq)) == "layout") {
+            std::string val = core::ascii::trim(s.substr(eq + 1));
+            if (!val.empty())
+                return val;
+        }
+    }
+    return "old_uyghur";
+}
+
+std::wstring CTextService::ResolveLayoutsDirectory() const
+{
+    const std::wstring userLayouts = m_dataRoot + L"\\layouts";
+    if (HasAnyJsonLayout(userLayouts))
+        return userLayouts;
+
+    // Fallback to bundled layouts beside AncientUyghurTsf.dll if %APPDATA% has
+    // not been seeded yet (e.g. user ran regsvr32 before AncientUyghurKeyboard.exe).
+    const std::wstring bundledLayouts = win::ModuleDir(g_hInst) + L"\\layouts";
+    if (HasAnyJsonLayout(bundledLayouts))
+        return bundledLayouts;
+
+    return userLayouts;
+}
+
+void CTextService::LoadOrReloadLayout(bool force)
+{
+    const ULONGLONG now = GetTickCount64();
+    if (!force && (now - m_lastReloadCheckTick) < 1000ULL)
+        return;
+    m_lastReloadCheckTick = now;
+
+    const std::wstring resolvedDir = ResolveLayoutsDirectory();
+    FILETIME cfgFt{}, dirFt{}, fileFt{};
+    const bool hasCfg  = FileWriteTime(m_configPath, cfgFt);
+    const bool hasDir  = FileWriteTime(resolvedDir, dirFt);
+    const bool hasFile = !m_activeLayoutPath.empty() && FileWriteTime(m_activeLayoutPath, fileFt);
+
+    const bool dirChanged  = (resolvedDir != m_layoutsDir) ||
+                             (hasDir && CompareFileTime(&dirFt, &m_layoutsDirWriteTime) != 0);
+    const bool cfgChanged  = hasCfg && CompareFileTime(&cfgFt, &m_configWriteTime) != 0;
+    const bool fileChanged = hasFile && CompareFileTime(&fileFt, &m_layoutFileWriteTime) != 0;
+
+    if (!force && !dirChanged && !cfgChanged && !fileChanged)
+        return;
+
+    m_layoutsDir          = resolvedDir;
+    m_configWriteTime     = hasCfg ? cfgFt : FILETIME{};
+    m_layoutsDirWriteTime = hasDir ? dirFt : FILETIME{};
+
+    const std::string preferred = ReadPreferredLayoutId();
     std::string err;
-    m_haveLayout = m_manager.initialize(UserLayoutsDirUtf8(), "old_uyghur", &err);
-    // If no layout is available the composer stays empty and every key passes
-    // through untouched — exactly like the hook backend with no layout.
+    if (!m_haveLayout || dirChanged) {
+        m_haveLayout = m_manager.initialize(win::WideToUtf8(m_layoutsDir), preferred, &err);
+    } else if (cfgChanged && preferred != m_manager.currentId()) {
+        if (!m_manager.switchTo(preferred))
+            m_manager.reloadCurrent();
+    } else if (fileChanged) {
+        m_manager.reloadCurrent();
+    }
+
+    m_activeLayoutPath.clear();
+    m_layoutFileWriteTime = FILETIME{};
+    if (m_haveLayout) {
+        for (const auto& info : m_manager.available()) {
+            if (info.id == m_manager.currentId()) {
+                m_activeLayoutPath = win::Utf8ToWide(info.path);
+                FileWriteTime(m_activeLayoutPath, m_layoutFileWriteTime);
+                break;
+            }
+        }
+    }
 }
 
 bool CTextService::InitThreadMgrEventSink()
@@ -139,15 +301,32 @@ void CTextService::UninitKeyEventSink()
 
 // ---- ITfThreadMgrEventSink --------------------------------------------------
 
-STDMETHODIMP CTextService::OnInitDocumentMgr(ITfDocumentMgr*)                 { return S_OK; }
-STDMETHODIMP CTextService::OnUninitDocumentMgr(ITfDocumentMgr*)               { return S_OK; }
-STDMETHODIMP CTextService::OnSetFocus(ITfDocumentMgr*, ITfDocumentMgr*)       { m_composer.reset(); return S_OK; }
-STDMETHODIMP CTextService::OnPushContext(ITfContext*)                         { m_composer.reset(); return S_OK; }
-STDMETHODIMP CTextService::OnPopContext(ITfContext*)                          { m_composer.reset(); return S_OK; }
+STDMETHODIMP CTextService::OnInitDocumentMgr(ITfDocumentMgr*)   { return S_OK; }
+STDMETHODIMP CTextService::OnUninitDocumentMgr(ITfDocumentMgr*) { return S_OK; }
+
+STDMETHODIMP CTextService::OnSetFocus(ITfDocumentMgr* pdimFocus, ITfDocumentMgr*)
+{
+    m_composer.reset();
+    SetSharedFocus(pdimFocus != nullptr);
+    if (pdimFocus)
+        LoadOrReloadLayout(false);
+    return S_OK;
+}
+
+STDMETHODIMP CTextService::OnPushContext(ITfContext*) { m_composer.reset(); return S_OK; }
+STDMETHODIMP CTextService::OnPopContext(ITfContext*)  { m_composer.reset(); return S_OK; }
 
 // ---- ITfKeyEventSink --------------------------------------------------------
 
-STDMETHODIMP CTextService::OnSetFocus(BOOL /*fForeground*/) { m_composer.reset(); return S_OK; }
+STDMETHODIMP CTextService::OnSetFocus(BOOL fForeground)
+{
+    m_composer.reset();
+    std::memset(m_eatenVk, 0, sizeof(m_eatenVk));
+    SetSharedFocus(fForeground != FALSE);
+    if (fForeground)
+        LoadOrReloadLayout(false);
+    return S_OK;
+}
 
 bool CTextService::IsModifierVk(unsigned vk)
 {
@@ -174,11 +353,11 @@ bool CTextService::ApplyEdit(ITfContext* pic, const core::EmitOp& op)
     HRESULT hr = pic->RequestEditSession(
         m_clientId, session, TF_ES_SYNC | TF_ES_READWRITE, &hrSession);
 
-    // Some modern / UWP / Chromium hosts reject synchronous edit sessions with
-    // TF_E_SYNCHRONOUS; fall back to an asynchronous edit session so text is
-    // not silently lost. CEditSession holds its own copy of `op` and is kept
-    // alive by COM reference counting until DoEditSession completes.
-    if (hr == TF_E_SYNCHRONOUS || hrSession == TF_E_SYNCHRONOUS) {
+    if (SUCCEEDED(hr) && SUCCEEDED(hrSession)) {
+        if (session->ContextMismatchDetected())
+            m_composer.resyncWindow(op.rawCommit);
+    } else if (hr == TF_E_SYNCHRONOUS || hrSession == TF_E_SYNCHRONOUS) {
+        // Fallback to async edit session for UWP / Chromium hosts when needed.
         hrSession = E_FAIL;
         hr = pic->RequestEditSession(
             m_clientId, session, TF_ES_ASYNC | TF_ES_READWRITE, &hrSession);
@@ -188,8 +367,9 @@ bool CTextService::ApplyEdit(ITfContext* pic, const core::EmitOp& op)
     return SUCCEEDED(hr) && SUCCEEDED(hrSession);
 }
 
-bool CTextService::HandleKeyDown(ITfContext* pic, WPARAM wParam, bool apply)
+bool CTextService::HandleKeyDown(ITfContext* pic, WPARAM wParam, LPARAM lParam, bool apply)
 {
+    LoadOrReloadLayout(false);
     if (!m_haveLayout || !m_composer.layout()) return false;
     const unsigned vk = static_cast<unsigned>(wParam);
     if (IsModifierVk(vk)) return false;
@@ -210,14 +390,20 @@ bool CTextService::HandleKeyDown(ITfContext* pic, WPARAM wParam, bool apply)
     }
 
     // Prediction path (OnTestKeyDown): decide whether OnKeyDown must run.
-    // For keys that pass straight to the host app (*pfEaten == FALSE), TSF will
-    // NOT call OnKeyDown, so notify the composer here to keep m_recent in sync
-    // across Backspace, Space, Enter, Tab, arrows, Home, End, Delete, etc.
     if (!apply) {
         if (m_composer.deadPending() || m_composer.composing())
             return true;
-        if (vk == core::vk::Space || vk == core::vk::Back ||
-            vk == core::vk::Enter || vk == core::vk::Tab) {
+        if (vk == core::vk::Back) {
+            // Guard against hosts invoking OnTestKeyDown multiple times for the
+            // same physical Backspace message.
+            if (lParam != m_lastTestBackLParam) {
+                m_lastTestBackLParam = lParam;
+                m_composer.notifyPassThroughKey(vk);
+            }
+            return false;
+        }
+        m_lastTestBackLParam = 0;
+        if (vk == core::vk::Enter || vk == core::vk::Tab) {
             m_composer.notifyPassThroughKey(vk);
             return false;
         }
@@ -227,6 +413,7 @@ bool CTextService::HandleKeyDown(ITfContext* pic, WPARAM wParam, bool apply)
         return mapped;
     }
 
+    m_lastTestBackLParam = 0;
     core::KeyInput in;
     in.vk    = vk;
     in.shift = shift;
@@ -235,41 +422,49 @@ bool CTextService::HandleKeyDown(ITfContext* pic, WPARAM wParam, bool apply)
 
     core::EmitOp op = m_composer.process(in);
 
-    // Apply any emitted text even when op.suppress is false (e.g., flushing a
-    // pending dead key's standalone mark before Enter, Tab, or an unmapped key
-    // passes through to the host application).
     if (!op.empty())
         ApplyEdit(pic, op);
 
+    if (op.suppress)
+        m_eatenVk[vk & 0xFFu] = true;
     return op.suppress;
 }
 
-STDMETHODIMP CTextService::OnTestKeyDown(ITfContext* pic, WPARAM wParam, LPARAM, BOOL* pfEaten)
+STDMETHODIMP CTextService::OnTestKeyDown(ITfContext* pic, WPARAM wParam, LPARAM lParam, BOOL* pfEaten)
 {
     if (!pfEaten) return E_INVALIDARG;
-    *pfEaten = HandleKeyDown(pic, wParam, /*apply*/ false) ? TRUE : FALSE;
+    *pfEaten = HandleKeyDown(pic, wParam, lParam, /*apply*/ false) ? TRUE : FALSE;
     return S_OK;
 }
 
-STDMETHODIMP CTextService::OnKeyDown(ITfContext* pic, WPARAM wParam, LPARAM, BOOL* pfEaten)
+STDMETHODIMP CTextService::OnKeyDown(ITfContext* pic, WPARAM wParam, LPARAM lParam, BOOL* pfEaten)
 {
     if (!pfEaten) return E_INVALIDARG;
-    *pfEaten = HandleKeyDown(pic, wParam, /*apply*/ true) ? TRUE : FALSE;
+    *pfEaten = HandleKeyDown(pic, wParam, lParam, /*apply*/ true) ? TRUE : FALSE;
     return S_OK;
 }
 
-STDMETHODIMP CTextService::OnTestKeyUp(ITfContext*, WPARAM, LPARAM, BOOL* pfEaten)
+STDMETHODIMP CTextService::OnTestKeyUp(ITfContext*, WPARAM wParam, LPARAM, BOOL* pfEaten)
 {
     if (!pfEaten) return E_INVALIDARG;
+    const unsigned vk = static_cast<unsigned>(wParam) & 0xFFu;
+    *pfEaten = m_eatenVk[vk] ? TRUE : FALSE;
+    return S_OK;
+}
+
+STDMETHODIMP CTextService::OnKeyUp(ITfContext*, WPARAM wParam, LPARAM, BOOL* pfEaten)
+{
+    if (!pfEaten) return E_INVALIDARG;
+    const unsigned vk = static_cast<unsigned>(wParam) & 0xFFu;
+    if (m_eatenVk[vk]) {
+        m_eatenVk[vk] = false;
+        *pfEaten = TRUE;
+        return S_OK;
+    }
     *pfEaten = FALSE;
     return S_OK;
 }
-STDMETHODIMP CTextService::OnKeyUp(ITfContext*, WPARAM, LPARAM, BOOL* pfEaten)
-{
-    if (!pfEaten) return E_INVALIDARG;
-    *pfEaten = FALSE;
-    return S_OK;
-}
+
 STDMETHODIMP CTextService::OnPreservedKey(ITfContext*, REFGUID, BOOL* pfEaten)
 {
     if (!pfEaten) return E_INVALIDARG;
@@ -277,7 +472,4 @@ STDMETHODIMP CTextService::OnPreservedKey(ITfContext*, REFGUID, BOOL* pfEaten)
     return S_OK;
 }
 
-// ---- ITfCompositionSink -----------------------------------------------------
-// Inserts are committed directly, so there is no persistent composition to
-// track; the sink is provided for interface completeness.
 STDMETHODIMP CTextService::OnCompositionTerminated(TfEditCookie, ITfComposition*) { return S_OK; }

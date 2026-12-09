@@ -1,7 +1,7 @@
 #include "Version.hpp"
+#include "Ascii.hpp"
 
 #include <sstream>
-#include <cctype>
 
 namespace core {
 
@@ -26,7 +26,7 @@ std::optional<Version> Version::parse(const std::string& in)
     std::string cur;
     auto flush = [&](void) -> bool {
         if (cur.empty()) return false;
-        for (char c : cur) if (!std::isdigit(static_cast<unsigned char>(c))) return false;
+        for (char c : cur) if (!ascii::isDigit(c)) return false;
         if (idx < 3) {
             try { parts[idx] = std::stoi(cur); }
             catch (...) { return false; }

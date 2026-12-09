@@ -1,5 +1,6 @@
 #include "Register.h"
 #include "Globals.h"
+#include "../win/WinPaths.h"
 
 #include <objbase.h>
 #include <cstring>
@@ -53,8 +54,8 @@ HRESULT RegisterServer()
     wchar_t clsid[64];
     GuidToString(CLSID_AukTextService, clsid, 64);
 
-    wchar_t dllPath[MAX_PATH] = {0};
-    if (GetModuleFileNameW(g_hInst, dllPath, MAX_PATH) == 0)
+    const std::wstring dllPath = win::ModulePath(g_hInst);
+    if (dllPath.empty())
         return E_FAIL;
 
     wchar_t clsidKey[128];
@@ -64,7 +65,7 @@ HRESULT RegisterServer()
 
     wchar_t inprocKey[160];
     swprintf_s(inprocKey, L"CLSID\\%s\\InprocServer32", clsid);
-    if (!SetRegValue(HKEY_CLASSES_ROOT, inprocKey, nullptr, dllPath)) return E_FAIL;
+    if (!SetRegValue(HKEY_CLASSES_ROOT, inprocKey, nullptr, dllPath.c_str())) return E_FAIL;
     if (!SetRegValue(HKEY_CLASSES_ROOT, inprocKey, L"ThreadingModel", L"Apartment")) return E_FAIL;
     return S_OK;
 }
@@ -86,11 +87,15 @@ HRESULT RegisterProfiles()
         reinterpret_cast<void**>(&profiles));
     if (FAILED(hr) || !profiles) return hr;
 
+    const std::wstring dllPath = win::ModulePath(g_hInst);
     hr = profiles->Register(CLSID_AukTextService);
     if (SUCCEEDED(hr)) {
-        hr = profiles->AddLanguageProfile(CLSID_AukTextService, kProfileLangId, GUID_AukProfile,
+        hr = profiles->AddLanguageProfile(
+            CLSID_AukTextService, kProfileLangId, GUID_AukProfile,
             kTextServiceDesc, static_cast<ULONG>(wcslen(kTextServiceDesc)),
-            nullptr, 0, 0);
+            dllPath.empty() ? nullptr : dllPath.c_str(),
+            static_cast<ULONG>(dllPath.size()),
+            0); // icon index 0 = embedded IDI_APPICON in AncientUyghurTsf.dll
     }
     profiles->Release();
     return hr;

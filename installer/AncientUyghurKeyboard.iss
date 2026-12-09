@@ -1,18 +1,15 @@
 ; AncientUyghurKeyboard.iss — Inno Setup installer script.
 ;
 ; Builds AncientUyghurKeyboard_Setup.exe. Supports per-user and per-machine
-; installs, silent install/uninstall, previous-version detection, and clean
-; upgrades. User configuration and layouts live in %APPDATA% and are never
-; touched by (un)install, so settings survive upgrades and removal.
+; installs, silent install/uninstall, previous-version detection, bundled
+; Qocho Old Uyghur v1.001 font installation, and clean upgrades. User
+; configuration and layouts live in %APPDATA% and are never deleted by
+; (un)install, so settings and custom layouts survive upgrades and removal.
 ;
-; Build:  iscc /DAppVersion=1.1.3 /DSourceDir=..\dist installer\AncientUyghurKeyboard.iss
-;   AppVersion : version string (defaults below; CI passes the VERSION file).
-;   SourceDir  : folder containing AncientUyghurKeyboard.exe,
-;                AncientUyghurDesigner.exe, AncientUyghurTsf.dll,
-;                layouts\, fonts\, LICENSE, README.md (defaults to ..\dist).
+; Build:  iscc /DAppVersion=1.2.0 /DSourceDir=..\dist installer\AncientUyghurKeyboard.iss
 
 #ifndef AppVersion
-  #define AppVersion "1.1.3"
+  #define AppVersion "1.2.0"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\dist"
@@ -23,7 +20,7 @@
 #define DesignerExeName "AncientUyghurDesigner.exe"
 #define TsfDllName "AncientUyghurTsf.dll"
 #define AppPublisher "Ancient Uyghur Keyboard Project"
-#define AppURL "https://github.com/KutadguBilim/AncientUyghurKeyboard"
+#define AppURL "https://github.com/ozgur05/AncientUyghurKeyboard"
 
 [Setup]
 ; A stable AppId ties versions together so upgrades are detected. Do not change.
@@ -36,8 +33,7 @@ AppPublisherURL={#AppURL}
 AppSupportURL={#AppURL}
 VersionInfoVersion={#AppVersion}
 
-; Install location + upgrade behavior. UsePreviousAppDir reuses the prior
-; install directory on upgrade; the AppId above drives version detection.
+; Install location + upgrade behavior.
 DefaultDirName={autopf}\AncientUyghurKeyboard
 DefaultGroupName={#AppName}
 UsePreviousAppDir=yes
@@ -54,9 +50,10 @@ AppMutex=AncientUyghurKeyboard_SingleInstance
 CloseApplications=yes
 RestartApplications=no
 
-; Output.
+; Output & branding.
 OutputDir=Output
 OutputBaseFilename=AncientUyghurKeyboard_Setup
+SetupIconFile=..\src\app.ico
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
@@ -70,6 +67,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 Name: "startupicon"; Description: "Start Ancient Uyghur Keyboard automatically when I sign in"; GroupDescription: "Startup:"; Flags: unchecked
+Name: "installfont"; Description: "Install Qocho Old Uyghur Regular v1.001 font (recommended)"; GroupDescription: "Fonts:"
 
 [Files]
 Source: "{#SourceDir}\{#AppExeName}";      DestDir: "{app}";         Flags: ignoreversion
@@ -77,6 +75,7 @@ Source: "{#SourceDir}\{#DesignerExeName}"; DestDir: "{app}";         Flags: igno
 Source: "{#SourceDir}\{#TsfDllName}";      DestDir: "{app}";         Flags: ignoreversion
 Source: "{#SourceDir}\layouts\*";          DestDir: "{app}\layouts"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#SourceDir}\fonts\*";            DestDir: "{app}\fonts";   Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\fonts\QochoOldUyghur-Regular.ttf"; DestDir: "{autofonts}"; FontInstall: "Qocho Old Uyghur"; Tasks: installfont; Flags: onlyifdoesntexist uninsneveruninstall
 Source: "{#SourceDir}\LICENSE";            DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "{#SourceDir}\README.md";          DestDir: "{app}"; DestName: "README.md";   Flags: ignoreversion
 
@@ -85,11 +84,14 @@ Name: "{group}\{#AppName}";                 Filename: "{app}\{#AppExeName}"
 Name: "{group}\{#AppName} Layout Designer"; Filename: "{app}\{#DesignerExeName}"
 Name: "{group}\{cm:UninstallProgram,{#AppName}}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}";           Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
-; Optional run-at-sign-in shortcut in the user's Startup folder.
 Name: "{userstartup}\{#AppName}";           Filename: "{app}\{#AppExeName}"; Tasks: startupicon
 
 [Run]
 Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+; If an elevated install registered the optional TSF DLL, unregister it cleanly.
+Filename: "{sys}\regsvr32.exe"; Parameters: "/u /s ""{app}\{#TsfDllName}"""; Flags: runhidden; RunOnceId: "UnregisterAukTsf"; Check: IsAdminInstallMode
 
 ; NOTE: no [UninstallDelete]. User data under %APPDATA%\AncientUyghurKeyboard
 ; (config.ini, app.log, installed_version.txt, user layouts) is intentionally

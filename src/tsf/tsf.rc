@@ -1,6 +1,9 @@
-// tsf.rc — version info for the TSF text-service DLL.
+// tsf.rc — icon and version info for the TSF text-service DLL.
 #include <windows.h>
+#include "../resource.h"
 #include "../AppVersion.hpp"
+
+IDI_APPICON ICON "../app.ico"
 
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION    AUK_VER_MAJOR,AUK_VER_MINOR,AUK_VER_PATCH,0
@@ -15,7 +18,7 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "CompanyName",      "Open Source"
+            VALUE "CompanyName",      "Ancient Uyghur Keyboard Project"
             VALUE "FileDescription",  "Ancient Uyghur TSF Text Service"
             VALUE "FileVersion",      AUK_APP_VERSION_STR
             VALUE "InternalName",     "AncientUyghurTsf"

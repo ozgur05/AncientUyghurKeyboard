@@ -1,7 +1,8 @@
-// Logger.h — minimal, thread-safe, dependency-free file logger.
+// Logger.h — minimal, thread-safe, dependency-free file logger with rotation.
 #pragma once
 
 #include <string>
+#include <vector>
 #include <mutex>
 #include <fstream>
 
@@ -18,8 +19,11 @@ public:
     // Process-wide singleton.
     static Logger& Instance();
 
-    // (Re)open the log file and set the minimum level to record.
+    // (Re)open the log file, rotate if oversized (> 2 MB), flush any early
+    // pre-Init startup messages, and set the minimum level to record.
     void Init(const std::wstring& path, LogLevel level);
+
+    void SetLevel(LogLevel level);
 
     void Log(LogLevel level, const std::wstring& msg);
 
@@ -34,9 +38,17 @@ public:
 private:
     Logger() = default;
 
-    static const wchar_t* LevelName(LogLevel level);
+    struct EarlyEntry {
+        LogLevel     level;
+        std::wstring formatted;
+    };
 
-    std::mutex    m_mutex;
-    std::ofstream m_file;                 // bytes; we write UTF-8
-    LogLevel      m_level = LogLevel::Info;
+    static const wchar_t* LevelName(LogLevel level);
+    static std::wstring FormatLine(LogLevel level, const std::wstring& msg);
+
+    std::mutex              m_mutex;
+    std::ofstream           m_file;                 // bytes; we write UTF-8
+    bool                    m_initialized = false;
+    LogLevel                m_level = LogLevel::Info;
+    std::vector<EarlyEntry> m_earlyBuffer;          // buffered before Init()
 };

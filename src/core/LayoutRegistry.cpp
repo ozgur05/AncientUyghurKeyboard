@@ -2,8 +2,10 @@
 #include "LayoutParser.hpp"
 #include "LayoutValidator.hpp"
 #include "PathUtf8.hpp"
+#include "Ascii.hpp"
 
 #include <filesystem>
+#include <unordered_set>
 #include <algorithm>
 
 namespace fs = std::filesystem;
@@ -32,19 +34,31 @@ size_t LayoutRegistry::scan(const std::string& directory)
         if (!fs::exists(dirPath, ec) || !fs::is_directory(dirPath, ec))
             return 0;
 
+        // Collect entries deterministically by filename first so duplicate
+        // meta.id disambiguation is stable across filesystems.
+        std::vector<fs::path> jsonFiles;
         for (const auto& entry : fs::directory_iterator(dirPath, ec)) {
             if (ec) break;
             std::error_code fec;
             if (!entry.is_regular_file(fec) || fec) continue;
             const fs::path& p = entry.path();
-            if (p.extension() != ".json") continue;
+            if (!ascii::iequals(pathToUtf8(p.extension()), ".json")) continue;
+            jsonFiles.push_back(p);
+        }
+        std::sort(jsonFiles.begin(), jsonFiles.end());
+
+        std::unordered_set<std::string> usedIds;
+        std::unordered_set<std::string> usedNames;
+
+        for (const fs::path& p : jsonFiles) {
+            const std::string stem = pathToUtf8(p.stem());
+            if (!safeId(stem))
+                continue; // reject filenames that could escape the directory
 
             LayoutInfo info;
             info.path = pathToUtf8(p);
-            info.id   = pathToUtf8(p.stem());
-            info.name = info.id;
-            if (!safeId(info.id))
-                continue; // reject ids that could escape the directory
+            info.id   = stem;
+            info.name = stem;
 
             ParseResult pr = LayoutParser::parseFile(info.path);
             if (pr.ok()) {
@@ -56,6 +70,21 @@ size_t LayoutRegistry::scan(const std::string& directory)
             } else {
                 info.valid = false;
             }
+
+            // Guarantee unique selectable layout IDs even if a user copied a
+            // layout file via Save As without changing meta.id inside the JSON.
+            if (usedIds.find(info.id) != usedIds.end()) {
+                info.id = stem;
+                int suffix = 2;
+                while (usedIds.find(info.id) != usedIds.end())
+                    info.id = stem + "_" + std::to_string(suffix++);
+            }
+            usedIds.insert(info.id);
+
+            if (usedNames.find(info.name) != usedNames.end())
+                info.name += " [" + stem + "]";
+            usedNames.insert(info.name);
+
             m_layouts.push_back(std::move(info));
         }
     } catch (const std::exception&) {

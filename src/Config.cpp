@@ -1,61 +1,87 @@
 #include "Config.h"
+#include "win/WinPaths.h"
+#include "core/Ascii.hpp"
+#include "core/VirtualKeys.hpp"
 
 #include <windows.h>
-#include <shlobj.h>
 #include <fstream>
 #include <sstream>
 #include <filesystem>
 
-namespace {
-std::string WideToUtf8(const std::wstring& w)
+HotkeySpec HotkeySpec::Parse(const std::string& raw)
 {
-    if (w.empty()) return {};
-    int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
-    if (n <= 0) return {};
-    std::string s(static_cast<size_t>(n), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), s.data(), n, nullptr, nullptr);
-    return s;
+    std::string t = core::ascii::trim(raw);
+    if (t.empty())
+        return HotkeySpec{}; // default Ctrl+Shift+U
+
+    if (core::ascii::iequals(t, "none") || core::ascii::iequals(t, "off") || t == "0") {
+        HotkeySpec off;
+        off.enabled = false;
+        off.vk = 0;
+        off.ctrl = off.shift = off.alt = false;
+        return off;
+    }
+
+    HotkeySpec spec;
+    spec.ctrl = spec.shift = spec.alt = false;
+    spec.vk = 0;
+    spec.enabled = false;
+
+    size_t start = 0;
+    while (start <= t.size()) {
+        size_t plus = t.find('+', start);
+        std::string part = core::ascii::trim(
+            plus == std::string::npos ? t.substr(start) : t.substr(start, plus - start));
+        if (!part.empty()) {
+            if (core::ascii::iequals(part, "Ctrl") || core::ascii::iequals(part, "Control")) {
+                spec.ctrl = true;
+            } else if (core::ascii::iequals(part, "Shift")) {
+                spec.shift = true;
+            } else if (core::ascii::iequals(part, "Alt")) {
+                spec.alt = true;
+            } else if (auto vk = core::vk::fromName(part)) {
+                spec.vk = *vk;
+            }
+        }
+        if (plus == std::string::npos) break;
+        start = plus + 1;
+    }
+
+    // Require at least one modifier + a non-modifier key so plain typing isn't hijacked.
+    if (spec.vk != 0 && (spec.ctrl || spec.alt)) {
+        spec.enabled = true;
+        return spec;
+    }
+    return HotkeySpec{}; // malformed -> safe default Ctrl+Shift+U
 }
 
-std::wstring Utf8ToWide(const std::string& s)
+std::string HotkeySpec::ToString() const
 {
-    if (s.empty()) return {};
-    int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0);
-    if (n <= 0) return {};
-    std::wstring w(static_cast<size_t>(n), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), w.data(), n);
-    return w;
+    if (!enabled || vk == 0)
+        return "none";
+    std::string out;
+    if (ctrl)  out += "Ctrl+";
+    if (alt)   out += "Alt+";
+    if (shift) out += "Shift+";
+    out += core::vk::toName(vk);
+    return out;
 }
 
-std::string Trim(const std::string& s)
+std::wstring HotkeySpec::DisplayWide() const
 {
-    size_t a = s.find_first_not_of(" \t\r\n");
-    if (a == std::string::npos) return {};
-    size_t b = s.find_last_not_of(" \t\r\n");
-    return s.substr(a, b - a + 1);
+    if (!enabled || vk == 0)
+        return {};
+    return win::Utf8ToWide(ToString());
 }
-} // namespace
 
 std::wstring Config::AppDataDir()
 {
-    wchar_t* raw = nullptr;
-    std::wstring dir;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &raw))) {
-        dir = raw;
-        CoTaskMemFree(raw);
-    }
-    dir += L"\\AncientUyghurKeyboard";
-    CreateDirectoryW(dir.c_str(), nullptr); // no-op if it already exists
-    return dir;
+    return win::RoamingAppDataDir(true);
 }
 
 std::wstring Config::ExeDir()
 {
-    wchar_t buf[MAX_PATH] = {0};
-    GetModuleFileNameW(nullptr, buf, MAX_PATH);
-    std::wstring path(buf);
-    size_t slash = path.find_last_of(L"\\/");
-    return (slash == std::wstring::npos) ? L"." : path.substr(0, slash);
+    return win::ModuleDir(nullptr);
 }
 
 std::wstring Config::DataRoot() const { return m_dataRoot.empty() ? AppDataDir() : m_dataRoot; }
@@ -68,8 +94,6 @@ void Config::Load()
 {
     m_extra.clear();
 
-    // std::filesystem::path accepts a wide (UTF-16) path on both MSVC and
-    // libstdc++/MinGW; a bare std::wstring only works on MSVC's extension.
     std::ifstream in(std::filesystem::path(ConfigPath()), std::ios::binary);
     if (!in.is_open()) {
         Save(); // write defaults
@@ -77,25 +101,38 @@ void Config::Load()
     }
 
     std::string line;
+    bool firstLine = true;
     while (std::getline(in, line)) {
-        std::string s = Trim(line);
-        if (s.empty() || s[0] == '#' || s[0] == '[') continue;
+        if (firstLine) {
+            firstLine = false;
+            if (line.size() >= 3 &&
+                static_cast<unsigned char>(line[0]) == 0xEF &&
+                static_cast<unsigned char>(line[1]) == 0xBB &&
+                static_cast<unsigned char>(line[2]) == 0xBF) {
+                line.erase(0, 3);
+            }
+        }
+        std::string s = core::ascii::trim(line);
+        if (s.empty() || s[0] == '#' || s[0] == ';' || s[0] == '[') continue;
         auto eq = s.find('=');
         if (eq == std::string::npos) continue;
-        std::string key = Trim(s.substr(0, eq));
-        std::string val = Trim(s.substr(eq + 1));
+        std::string key = core::ascii::trim(s.substr(0, eq));
+        std::string val = core::ascii::trim(s.substr(eq + 1));
         if (key.empty()) continue;
 
         if (key == "enabled") {
-            m_enabled = (val == "1" || val == "true");
+            m_enabled = (val == "1" || core::ascii::iequals(val, "true"));
         } else if (key == "layout") {
-            m_layoutName = Utf8ToWide(val);
+            if (!val.empty())
+                m_layoutName = win::Utf8ToWide(val);
         } else if (key == "log_level") {
-            if      (val == "trace") m_logLevel = LogLevel::Trace;
-            else if (val == "info")  m_logLevel = LogLevel::Info;
-            else if (val == "warn")  m_logLevel = LogLevel::Warn;
-            else if (val == "error") m_logLevel = LogLevel::Error;
-            else if (val == "off")   m_logLevel = LogLevel::Off;
+            if      (core::ascii::iequals(val, "trace")) m_logLevel = LogLevel::Trace;
+            else if (core::ascii::iequals(val, "info"))  m_logLevel = LogLevel::Info;
+            else if (core::ascii::iequals(val, "warn"))  m_logLevel = LogLevel::Warn;
+            else if (core::ascii::iequals(val, "error")) m_logLevel = LogLevel::Error;
+            else if (core::ascii::iequals(val, "off"))   m_logLevel = LogLevel::Off;
+        } else if (key == "toggle_hotkey") {
+            m_toggleHotkey = HotkeySpec::Parse(val);
         } else {
             // Preserve unknown / future-version / migrated keys verbatim.
             m_extra[key] = val;
@@ -105,6 +142,9 @@ void Config::Load()
 
 void Config::Save() const
 {
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::path(DataRoot()), ec);
+
     const std::wstring dst = ConfigPath();
     const std::wstring tmp = dst + L".tmp";
 
@@ -122,9 +162,10 @@ void Config::Save() const
         if (!out.is_open()) return;
 
         out << "# AncientUyghurKeyboard configuration\n";
-        out << "enabled="   << (m_enabled ? "1" : "0") << "\n";
-        out << "layout="    << WideToUtf8(m_layoutName) << "\n";
-        out << "log_level=" << lvl << "\n";
+        out << "enabled="       << (m_enabled ? "1" : "0") << "\n";
+        out << "layout="        << win::WideToUtf8(m_layoutName) << "\n";
+        out << "log_level="     << lvl << "\n";
+        out << "toggle_hotkey=" << m_toggleHotkey.ToString() << "\n";
         for (const auto& [k, v] : m_extra)
             out << k << "=" << v << "\n";
         out.flush();

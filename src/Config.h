@@ -5,6 +5,18 @@
 #include <string>
 #include "Logger.h"
 
+struct HotkeySpec {
+    unsigned vk    = 'U';
+    bool     ctrl  = true;
+    bool     shift = true;
+    bool     alt   = false;
+    bool     enabled = true;
+
+    static HotkeySpec Parse(const std::string& text);
+    std::string       ToString() const;
+    std::wstring      DisplayWide() const;
+};
+
 class Config {
 public:
     // Load from disk (creating defaults if the file is missing).
@@ -18,6 +30,9 @@ public:
     const std::wstring& LayoutName() const { return m_layoutName; }
     void         SetLayoutName(const std::wstring& n) { m_layoutName = n; }
     LogLevel     GetLogLevel() const { return m_logLevel; }
+
+    const HotkeySpec& ToggleHotkey() const { return m_toggleHotkey; }
+    void              SetToggleHotkey(const HotkeySpec& hk) { m_toggleHotkey = hk; }
 
     // The writable data root (config.ini, app.log, layouts\). Resolved at
     // startup by InstallerHelper (portable dir or %APPDATA%). Defaults to
@@ -34,9 +49,10 @@ public:
     std::wstring        LayoutPath() const; // DataRoot()\layouts\<name>.json
 
 private:
-    bool         m_enabled    = true;
-    std::wstring m_layoutName = L"old_uyghur";
-    LogLevel     m_logLevel   = LogLevel::Info;
+    bool         m_enabled      = true;
+    std::wstring m_layoutName   = L"old_uyghur";
+    LogLevel     m_logLevel     = LogLevel::Info;
+    HotkeySpec   m_toggleHotkey = {};
     std::wstring m_dataRoot;   // empty => AppDataDir()
 
     // Unrecognized key=value entries loaded from config.ini, preserved on Save().

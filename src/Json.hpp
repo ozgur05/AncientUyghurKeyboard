@@ -1,7 +1,8 @@
 // Json.hpp — self-contained, header-only JSON parser (no dependencies).
 //
-// Supports the full JSON grammar plus JSONC comments (// and /* */) so that
-// layout files can be documented inline. Parsing only (no serialization) —
+// Supports the full JSON grammar plus JSONC comments (// and /* */) and an
+// optional leading UTF-8 BOM (EF BB BF) so layout files edited in Windows
+// Notepad or PowerShell parse cleanly. Parsing only (no serialization) —
 // that is all the layout loader needs. UTF-8 in, UTF-8 out; \uXXXX escapes
 // (including surrogate pairs) are decoded to UTF-8.
 //
@@ -10,11 +11,17 @@
 //   stack exhaustion on maliciously nested objects/arrays.
 // - Rejects duplicate keys within the same JSON object instead of silently
 //   overwriting earlier entries.
+// - Parses floating-point numbers using the classic "C" locale so host-process
+//   LC_NUMERIC settings (e.g. comma decimals in COM/TSF hosts) cannot corrupt
+//   numeric values.
 #pragma once
 
 #include <string>
 #include <vector>
 #include <map>
+#include <sstream>
+#include <locale>
+#include <cmath>
 #include <stdexcept>
 #include <cstdint>
 #include <utility>
@@ -117,7 +124,16 @@ inline void appendUtf8(std::string& s, uint32_t cp)
 class Parser {
 public:
     explicit Parser(const std::string& s, size_t maxDepth = kDefaultMaxDepth)
-        : m_s(s), m_maxDepth(maxDepth) {}
+        : m_s(s), m_maxDepth(maxDepth)
+    {
+        // Skip an optional leading UTF-8 BOM (EF BB BF).
+        if (m_s.size() >= 3 &&
+            static_cast<unsigned char>(m_s[0]) == 0xEF &&
+            static_cast<unsigned char>(m_s[1]) == 0xBB &&
+            static_cast<unsigned char>(m_s[2]) == 0xBF) {
+            m_pos = 3;
+        }
+    }
 
     Value parse() {
         skipWs();
@@ -131,7 +147,7 @@ public:
 private:
     struct DepthGuard {
         size_t& depth;
-        DepthGuard(Parser& p) : depth(p.m_depth) {
+        explicit DepthGuard(Parser& p) : depth(p.m_depth) {
             if (++depth > p.m_maxDepth)
                 p.fail("maximum nesting depth exceeded");
         }
@@ -254,6 +270,8 @@ private:
             if (eof()) fail("unterminated string");
             char c = get();
             if (c == '"') break;
+            if (static_cast<unsigned char>(c) < 0x20)
+                fail("unescaped control character in string");
             if (c == '\\') {
                 if (eof()) fail("unterminated escape sequence");
                 char e = get();
@@ -307,7 +325,13 @@ private:
         size_t start = m_pos;
         if (peek() == '-') get();
         if (!(peek() >= '0' && peek() <= '9')) fail("invalid number literal");
-        while (peek() >= '0' && peek() <= '9') get();
+        if (peek() == '0') {
+            get();
+            if (peek() >= '0' && peek() <= '9')
+                fail("leading zeros are not allowed in JSON numbers");
+        } else {
+            while (peek() >= '0' && peek() <= '9') get();
+        }
         if (peek() == '.') {
             get();
             if (!(peek() >= '0' && peek() <= '9')) fail("invalid number literal");
@@ -320,12 +344,13 @@ private:
             while (peek() >= '0' && peek() <= '9') get();
         }
         std::string num = m_s.substr(start, m_pos - start);
-        try {
-            return Value(std::stod(num));
-        } catch (...) {
+        std::istringstream iss(num);
+        iss.imbue(std::locale::classic());
+        double val = 0.0;
+        iss >> val;
+        if (iss.fail() || !iss.eof() || !std::isfinite(val))
             fail("invalid number literal");
-        }
-        return Value(); // unreachable
+        return Value(val);
     }
 
     Value parseBool() {

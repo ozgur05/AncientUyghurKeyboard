@@ -4,11 +4,8 @@
 #include "AppVersion.hpp"   // AUK_VER_* / AUK_APP_VERSION_STR (single source)
 
 /////////////////////////////////////////////////////////////////////////////
-// Icon
-// To brand the tray icon, drop an app.ico next to this file and uncomment the
-// line below. Left disabled by default so the project builds with no binary
-// assets; the app falls back to the system application icon at runtime.
-// IDI_APPICON ICON "app.ico"
+// Application & tray icon (multi-size 32-bit RGBA Old Uyghur Aleph icon)
+IDI_APPICON ICON "app.ico"
 
 /////////////////////////////////////////////////////////////////////////////
 // Version information
@@ -25,7 +22,7 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "CompanyName",      "Open Source"
+            VALUE "CompanyName",      "Ancient Uyghur Keyboard Project"
             VALUE "FileDescription",  "Ancient Uyghur Keyboard"
             VALUE "FileVersion",      AUK_APP_VERSION_STR
             VALUE "InternalName",     "AncientUyghurKeyboard"

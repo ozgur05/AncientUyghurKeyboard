@@ -61,7 +61,7 @@ if (Test-Path $sumsPath) {
     }
 }
 
-# 2. Verify ZIP archive contents include all required binaries, layouts, and font.
+# 2. Verify ZIP archive contents include all required binaries, layouts, and fonts.
 function Test-ZipContents($zipName, $expectedEntries) {
     $zipPath = Join-Path $Dir $zipName
     if (-not (Test-Path $zipPath)) { return }
@@ -83,6 +83,7 @@ $commonPayload = @(
     "AncientUyghurTsf.dll",
     "layouts/old_uyghur.json",
     "layouts/old_uyghur_qwerty.json",
+    "fonts/QochoOldUyghur-Regular.ttf",
     "fonts/NotoSerifOldUyghur-Regular.ttf",
     "LICENSE",
     "README.md"

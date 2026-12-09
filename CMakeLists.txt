@@ -100,7 +100,6 @@ auk_warnings(auk_core)
 # ---------------------------------------------------------------------------
 if(WIN32)
     add_compile_definitions(UNICODE _UNICODE NOMINMAX)
-    # (CRT runtime library is set once at the top, before any target.)
 
     add_executable(AncientUyghurKeyboard WIN32
         src/main.cpp
@@ -113,7 +112,7 @@ if(WIN32)
         src/InstallerHelper.cpp
         src/resources.rc
     )
-    target_include_directories(AncientUyghurKeyboard PRIVATE src) # for rc.exe includes
+    target_include_directories(AncientUyghurKeyboard PRIVATE src)
     target_link_libraries(AncientUyghurKeyboard PRIVATE
         auk_core user32 gdi32 shell32 advapi32 ole32 uuid)
     auk_warnings(AncientUyghurKeyboard)
@@ -121,15 +120,11 @@ if(WIN32)
 
     if(MSVC)
         target_link_options(AncientUyghurKeyboard PRIVATE /SUBSYSTEM:WINDOWS)
-        # resources.rc embeds our own RT_MANIFEST; stop the linker from also
-        # generating one (otherwise CVT1100: duplicate MANIFEST resource).
         target_link_options(AncientUyghurKeyboard PRIVATE /MANIFEST:NO)
-        # Emit a standalone PDB for Release so debug symbols can be shipped.
         target_compile_options(AncientUyghurKeyboard PRIVATE $<$<CONFIG:Release>:/Zi>)
         target_link_options(AncientUyghurKeyboard PRIVATE
             $<$<CONFIG:Release>:/DEBUG> $<$<CONFIG:Release>:/OPT:REF> $<$<CONFIG:Release>:/OPT:ICF>)
     elseif(MINGW)
-        # The app uses wWinMain; MinGW selects the wide entry point via -municode.
         target_link_options(AncientUyghurKeyboard PRIVATE -municode)
     endif()
 
@@ -137,7 +132,10 @@ if(WIN32)
         COMMAND ${CMAKE_COMMAND} -E copy_directory
                 "${CMAKE_SOURCE_DIR}/layouts"
                 "$<TARGET_FILE_DIR:AncientUyghurKeyboard>/layouts"
-        COMMENT "Copying keyboard layouts")
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${CMAKE_SOURCE_DIR}/fonts"
+                "$<TARGET_FILE_DIR:AncientUyghurKeyboard>/fonts"
+        COMMENT "Copying keyboard layouts and bundled Old Uyghur fonts")
 
     # ----- Graphical layout designer (separate GUI executable) -----
     add_executable(AncientUyghurDesigner WIN32
@@ -154,14 +152,11 @@ if(WIN32)
     auk_buildinfo(AncientUyghurDesigner)
     if(MSVC)
         target_link_options(AncientUyghurDesigner PRIVATE /SUBSYSTEM:WINDOWS)
-        # designer.rc embeds its own RT_MANIFEST; suppress the linker's.
         target_link_options(AncientUyghurDesigner PRIVATE /MANIFEST:NO)
     elseif(MINGW)
         target_link_options(AncientUyghurDesigner PRIVATE -municode)
     endif()
 
-    # Put the designer next to the keyboard app so the tray "Layout Designer…"
-    # item can launch it from the same folder.
     add_custom_command(TARGET AncientUyghurDesigner POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "$<TARGET_FILE:AncientUyghurDesigner>"
@@ -169,7 +164,6 @@ if(WIN32)
         COMMENT "Placing designer beside the keyboard app")
 
     # ----- TSF text service (COM in-proc server DLL, second input backend) -----
-    # The keyboard hook remains the default; this is an optional native IME.
     add_library(AncientUyghurTsf SHARED
         src/tsf/Guids.cpp
         src/tsf/Dll.cpp
@@ -184,8 +178,6 @@ if(WIN32)
     target_link_libraries(AncientUyghurTsf PRIVATE
         auk_core ole32 oleaut32 advapi32 shell32 user32 uuid)
     auk_buildinfo(AncientUyghurTsf)
-    # NOTE: the .def provides the COM exports; do not also apply /WX here — the
-    # TSF interface surface is verified to compile under MinGW and MSVC.
     if(MSVC)
         target_compile_options(AncientUyghurTsf PRIVATE /W4 /permissive- /utf-8)
     endif()
@@ -213,13 +205,12 @@ if(AUK_BUILD_TESTS)
         tests/test_buildinfo.cpp
         tests/test_designer.cpp
         tests/test_remediation.cpp
+        tests/test_v120.cpp
     )
     target_link_libraries(auk_tests PRIVATE auk_core)
     target_include_directories(auk_tests PRIVATE src)
+    auk_warnings(auk_tests)
     auk_buildinfo(auk_tests)
-    if(MSVC)
-        target_compile_options(auk_tests PRIVATE /utf-8)
-    endif()
     add_test(NAME unit COMMAND auk_tests WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
 
@@ -229,9 +220,8 @@ endif()
 if(AUK_BUILD_BENCH)
     add_executable(auk_bench bench/benchmark.cpp)
     target_link_libraries(auk_bench PRIVATE auk_core)
+    auk_warnings(auk_bench)
     if(MSVC)
-        target_compile_options(auk_bench PRIVATE
-            $<$<CONFIG:Release>:/O2>
-            /utf-8)
+        target_compile_options(auk_bench PRIVATE $<$<CONFIG:Release>:/O2>)
     endif()
 endif()

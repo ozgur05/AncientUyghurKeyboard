@@ -13,12 +13,16 @@ STDMETHODIMP CClassFactory::QueryInterface(REFIID riid, void** ppv)
     return S_OK;
 }
 
-STDMETHODIMP_(ULONG) CClassFactory::AddRef() { return ++m_cRef; }
+STDMETHODIMP_(ULONG) CClassFactory::AddRef()
+{
+    return static_cast<ULONG>(InterlockedIncrement(&m_cRef));
+}
+
 STDMETHODIMP_(ULONG) CClassFactory::Release()
 {
-    LONG c = --m_cRef;
+    LONG c = InterlockedDecrement(&m_cRef);
     if (c == 0) delete this;
-    return c;
+    return static_cast<ULONG>(c);
 }
 
 STDMETHODIMP CClassFactory::CreateInstance(IUnknown* pUnkOuter, REFIID riid, void** ppv)

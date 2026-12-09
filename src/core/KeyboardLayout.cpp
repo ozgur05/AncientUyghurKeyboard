@@ -31,18 +31,16 @@ const KeyAction* KeyboardLayout::resolve(unsigned vk, bool shiftDown,
     const KeyAction* action = &def->levels[static_cast<size_t>(lvl)];
 
     // Graceful fallback for undefined levels:
-    //   Shift+AltGr -> AltGr -> Base
-    //   AltGr       -> Base
-    //   Shift       -> Base  ONLY for cased (letter) keys, so that Shift+letter
-    //                 still types the letter in this caseless script, while
-    //                 Shift+digit / Shift+punct fall through to the OS symbol.
+    //   Shift+AltGr -> AltGr (so ShiftLetters Caps Lock does not break AltGr keys),
+    //                  then nullptr (never Base, so Ctrl+Alt+Shift shortcuts pass through).
+    //   AltGr       -> nullptr (never Base, so Ctrl+Alt+<key> app shortcuts and
+    //                  OS-level AltGr symbols like @ and € pass straight through).
+    //   Shift       -> Base ONLY for cased (letter) keys, so Shift+letter still
+    //                  types the letter in caseless scripts while Shift+digit /
+    //                  Shift+punct fall through to the OS symbol.
     if (action->kind == ActionKind::None) {
         if (lvl == Level::ShiftAltGr) {
             action = &def->levels[static_cast<size_t>(Level::AltGr)];
-            if (action->kind == ActionKind::None)
-                action = &def->levels[static_cast<size_t>(Level::Base)];
-        } else if (lvl == Level::AltGr) {
-            action = &def->levels[static_cast<size_t>(Level::Base)];
         } else if (lvl == Level::Shift && isCased) {
             action = &def->levels[static_cast<size_t>(Level::Base)];
         }

@@ -1,8 +1,10 @@
 #include "AutoMigration.h"
 #include "Logger.h"
+#include "win/WinPaths.h"
 #include "core/Migration.hpp"
 #include "core/LayoutParser.hpp"
 #include "core/PathUtf8.hpp"
+#include "core/Ascii.hpp"
 
 #include <windows.h>
 #include <filesystem>
@@ -13,24 +15,6 @@
 namespace fs = std::filesystem;
 
 namespace {
-std::wstring Utf8ToWide(const std::string& s)
-{
-    if (s.empty()) return {};
-    int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0);
-    if (n <= 0) return {};
-    std::wstring w(static_cast<size_t>(n), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), w.data(), n);
-    return w;
-}
-
-std::string Trim(const std::string& s)
-{
-    size_t a = s.find_first_not_of(" \t\r\n");
-    if (a == std::string::npos) return {};
-    size_t b = s.find_last_not_of(" \t\r\n");
-    return s.substr(a, b - a + 1);
-}
-
 // Extract meta.version from a layout JSON file. Returns 0 on failure.
 int LayoutMetaVersion(const fs::path& path)
 {
@@ -51,8 +35,10 @@ std::vector<std::string> LayoutIdsIn(const std::wstring& dir)
     for (const auto& e : fs::directory_iterator(fs::path(dir), ec)) {
         if (ec) break;
         std::error_code fec;
-        if (e.is_regular_file(fec) && !fec && e.path().extension() == L".json")
+        if (e.is_regular_file(fec) && !fec &&
+            core::ascii::iequals(core::pathToUtf8(e.path().extension()), ".json")) {
             ids.push_back(core::pathToUtf8(e.path().stem()));
+        }
     }
     return ids;
 }
@@ -96,9 +82,9 @@ int AutoMigration::SeedLayouts(const Paths& paths)
         fs::path dst = fs::path(paths.userLayoutsDir)    / core::pathFromUtf8(id + ".json");
         if (fs::copy_file(src, dst, fs::copy_options::skip_existing, ec)) {
             ++actions;
-            Logger::Instance().Info(L"Seeded layout: " + Utf8ToWide(id));
+            Logger::Instance().Info(L"Seeded layout: " + win::Utf8ToWide(id));
         } else if (ec) {
-            Logger::Instance().Warn(L"Could not seed layout: " + Utf8ToWide(id));
+            Logger::Instance().Warn(L"Could not seed layout: " + win::Utf8ToWide(id));
             ec.clear();
         }
     }
@@ -120,13 +106,13 @@ int AutoMigration::SeedLayouts(const Paths& paths)
         fs::path bak = fs::path(paths.userLayoutsDir)    / core::pathFromUtf8(id + ".json.bak");
         // Back up the old user file, then overwrite with the newer bundled one.
         if (!fs::copy_file(dst, bak, fs::copy_options::overwrite_existing, ec) && ec)
-            Logger::Instance().Warn(L"Could not back up layout: " + Utf8ToWide(id));
+            Logger::Instance().Warn(L"Could not back up layout: " + win::Utf8ToWide(id));
         ec.clear();
         if (fs::copy_file(src, dst, fs::copy_options::overwrite_existing, ec)) {
             ++actions;
-            Logger::Instance().Info(L"Upgraded layout (backed up .bak): " + Utf8ToWide(id));
+            Logger::Instance().Info(L"Upgraded layout (backed up .bak): " + win::Utf8ToWide(id));
         } else if (ec) {
-            Logger::Instance().Warn(L"Could not upgrade layout: " + Utf8ToWide(id));
+            Logger::Instance().Warn(L"Could not upgrade layout: " + win::Utf8ToWide(id));
             ec.clear();
         }
     }
@@ -149,12 +135,24 @@ int AutoMigration::MigrateConfigFile(const core::InstallationStatus& status,
         std::ifstream in(fs::path(paths.configPath), std::ios::binary);
         if (!in.is_open()) return 0;
         std::string line;
+        bool firstLine = true;
         while (std::getline(in, line)) {
-            std::string s = Trim(line);
-            if (s.empty() || s[0] == '#' || s[0] == '[') continue;
+            if (firstLine) {
+                firstLine = false;
+                if (line.size() >= 3 &&
+                    static_cast<unsigned char>(line[0]) == 0xEF &&
+                    static_cast<unsigned char>(line[1]) == 0xBB &&
+                    static_cast<unsigned char>(line[2]) == 0xBF) {
+                    line.erase(0, 3);
+                }
+            }
+            std::string s = core::ascii::trim(line);
+            if (s.empty() || s[0] == '#' || s[0] == ';' || s[0] == '[') continue;
             auto eq = s.find('=');
             if (eq == std::string::npos) continue;
-            existing[Trim(s.substr(0, eq))] = Trim(s.substr(eq + 1));
+            std::string key = core::ascii::trim(s.substr(0, eq));
+            if (!key.empty())
+                existing[key] = core::ascii::trim(s.substr(eq + 1));
         }
     }
 
@@ -163,20 +161,40 @@ int AutoMigration::MigrateConfigFile(const core::InstallationStatus& status,
     if (migrated == existing)
         return 0; // nothing changed — leave the file untouched
 
-    std::ofstream out(fs::path(paths.configPath), std::ios::binary | std::ios::trunc);
-    if (!out.is_open()) {
-        Logger::Instance().Error(L"Config migration: cannot write config.ini");
+    const std::wstring tmp = paths.configPath + L".tmp";
+    {
+        std::ofstream out(fs::path(tmp), std::ios::binary | std::ios::trunc);
+        if (!out.is_open()) {
+            Logger::Instance().Error(L"Config migration: cannot write config.ini.tmp");
+            return 0;
+        }
+        out << "# AncientUyghurKeyboard configuration (migrated)\n";
+        for (const auto& [k, v] : migrated)
+            out << k << "=" << v << "\n";
+        out.flush();
+        if (!out.good()) {
+            out.close();
+            DeleteFileW(tmp.c_str());
+            Logger::Instance().Error(L"Config migration: I/O error flushing config.ini.tmp");
+            return 0;
+        }
+    }
+    if (!MoveFileExW(tmp.c_str(), paths.configPath.c_str(),
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileW(tmp.c_str());
+        Logger::Instance().Error(L"Config migration: atomic replace failed");
         return 0;
     }
-    out << "# AncientUyghurKeyboard configuration (migrated)\n";
-    for (const auto& [k, v] : migrated)
-        out << k << "=" << v << "\n";
+
     Logger::Instance().Info(L"Migrated config.ini to current schema");
     return 1;
 }
 
 int AutoMigration::Run(const core::InstallationStatus& status, const Paths& paths)
 {
+    if (status.kind == core::LaunchKind::Downgrade)
+        return 0; // downgrades are intentionally left untouched
+
     int actions = 0;
     actions += EnsureDirectories(paths);
     actions += SeedLayouts(paths);

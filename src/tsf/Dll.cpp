@@ -3,6 +3,7 @@
 #include "ClassFactory.h"
 #include "Register.h"
 
+#include <objbase.h>
 #include <new>
 
 HINSTANCE g_hInst  = nullptr;
@@ -43,17 +44,27 @@ STDAPI DllCanUnloadNow()
 
 STDAPI DllUnregisterServer()
 {
+    const HRESULT hrCo = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     UnregisterCategories();
     UnregisterProfiles();
     UnregisterServer();
+    if (SUCCEEDED(hrCo))
+        CoUninitialize();
     return S_OK;
 }
 
 STDAPI DllRegisterServer()
 {
+    const HRESULT hrCo = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     HRESULT hr = RegisterServer();
     if (SUCCEEDED(hr)) hr = RegisterProfiles();
     if (SUCCEEDED(hr)) hr = RegisterCategories();
-    if (FAILED(hr)) DllUnregisterServer(); // roll back partial registration
+    if (FAILED(hr)) {
+        UnregisterCategories();
+        UnregisterProfiles();
+        UnregisterServer();
+    }
+    if (SUCCEEDED(hrCo))
+        CoUninitialize();
     return hr;
 }

@@ -18,14 +18,14 @@ KeyCap deco(double x, double y, double w, const char* label)
 }
 
 // The alphanumeric block shared by ANSI and ISO (rows 0..3 + space row 4).
-// Differences: ANSI has a wide Enter on row 2 and a 2.0-wide LShift start on
-// row 3; ISO has an L-shaped Enter (row1 tall) + extra OEM key, and a split
-// LShift with OEM_5 (\|) beside it.
+// Differences: ANSI has a 1.5-wide OEM_5 (\|) on row 1, wide Enter on row 2,
+// and a 2.25-wide Left Shift on row 3; ISO has an L-shaped Enter spanning
+// rows 1-2, OEM_5 (#~) on row 2, and a split Left Shift + OEM_102 (<>|) on row 3.
 void addCommonRows(std::vector<KeyCap>& v, BoardType type)
 {
     using namespace vk;
 
-    // Row 0 — number row.
+    // Row 0 — number row (total width = 15.0).
     double x = 0;
     v.push_back(edit(x, 0, 1.0, OEM_3, "`"));  x += 1.0;
     const char* nums[] = { "1","2","3","4","5","6","7","8","9","0" };
@@ -35,7 +35,7 @@ void addCommonRows(std::vector<KeyCap>& v, BoardType type)
     v.push_back(edit(x, 0, 1.0, OEM_Plus,  "=")); x += 1.0;
     v.push_back(deco(x, 0, 2.0, "Backspace"));
 
-    // Row 1 — QWERTY.
+    // Row 1 — QWERTY (total width = 15.0).
     x = 0;
     v.push_back(deco(x, 1, 1.5, "Tab")); x += 1.5;
     const char* r1[] = { "Q","W","E","R","T","Y","U","I","O","P" };
@@ -44,11 +44,12 @@ void addCommonRows(std::vector<KeyCap>& v, BoardType type)
     v.push_back(edit(x, 1, 1.0, OEM_4, "[")); x += 1.0;
     v.push_back(edit(x, 1, 1.0, OEM_6, "]")); x += 1.0;
     if (type == BoardType::ANSI) {
-        v.push_back(edit(x, 1, 1.5, OEM_5, "\\")); // ANSI backslash on row 1
+        v.push_back(edit(x, 1, 1.5, OEM_5, "\\")); // ANSI backslash on row 1 (13.5..15.0)
+    } else {
+        v.push_back(deco(x, 1, 1.5, "Enter"));     // ISO tall Enter top segment (13.5..15.0)
     }
-    // ISO: the \ key moves to row 3; row 1 tail is filled by the tall Enter.
 
-    // Row 2 — home row.
+    // Row 2 — home row (total width = 15.0).
     x = 0;
     v.push_back(deco(x, 2, 1.75, "Caps")); x += 1.75;
     const char* r2[] = { "A","S","D","F","G","H","J","K","L" };
@@ -59,19 +60,18 @@ void addCommonRows(std::vector<KeyCap>& v, BoardType type)
     if (type == BoardType::ANSI) {
         v.push_back(deco(x, 2, 2.25, "Enter"));
     } else {
-        // ISO adds OEM_5 here and uses the L-shaped Enter (drawn on rows 1-2).
+        // ISO places OEM_5 (#~) here and the bottom half of the L-shaped Enter.
         v.push_back(edit(x, 2, 1.0, OEM_5, "#")); x += 1.0;
-        v.push_back(deco(13.75, 1, 1.5, "Enter")); // tall enter top segment
-        v.push_back(deco(x, 2, 1.25, ""));          // enter bottom segment
+        v.push_back(deco(x, 2, 1.25, ""));
     }
 
-    // Row 3 — bottom letter row.
+    // Row 3 — bottom letter row (total width = 15.0).
     x = 0;
     if (type == BoardType::ANSI) {
         v.push_back(deco(x, 3, 2.25, "Shift")); x += 2.25;
     } else {
         v.push_back(deco(x, 3, 1.25, "Shift")); x += 1.25;
-        v.push_back(edit(x, 3, 1.0, OEM_5, "\\")); x += 1.0; // ISO extra key by LShift
+        v.push_back(edit(x, 3, 1.0, OEM_102, "\\")); x += 1.0; // ISO 102nd key (VK_OEM_102)
     }
     const char* r3[] = { "Z","X","C","V","B","N","M" };
     unsigned r3vk[]  = { KeyZ,KeyX,KeyC,KeyV,KeyB,KeyN,KeyM };
@@ -81,7 +81,7 @@ void addCommonRows(std::vector<KeyCap>& v, BoardType type)
     v.push_back(edit(x, 3, 1.0, OEM_2,      "/")); x += 1.0;
     v.push_back(deco(x, 3, 2.75, "Shift"));
 
-    // Row 4 — space row (modifiers + space; space is editable as a key).
+    // Row 4 — space row (total width = 15.0; space is editable).
     x = 0;
     v.push_back(deco(x, 4, 1.25, "Ctrl"));  x += 1.25;
     v.push_back(deco(x, 4, 1.25, "Win"));   x += 1.25;

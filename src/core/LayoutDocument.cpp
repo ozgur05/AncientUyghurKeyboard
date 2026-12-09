@@ -93,7 +93,7 @@ void LayoutDocument::setKeyAction(unsigned vk, Level level, const KeyAction& act
     // Recompute the cased convenience flag: letters are Caps-Lock sensitive.
     def.cased = vk::isLetter(vk);
     for (auto& lvl : def.levels)
-        if (def.cased && lvl.kind == ActionKind::Emit) lvl.cased = true;
+        lvl.cased = (def.cased && lvl.kind == ActionKind::Emit);
 
     // If every level is now None, drop the key entirely.
     bool anyMapped = false;
@@ -109,7 +109,7 @@ void LayoutDocument::setKeyDef(unsigned vk, const KeyDef& inputDef)
     KeyDef def = inputDef;
     def.cased = vk::isLetter(vk);
     for (auto& lvl : def.levels)
-        if (def.cased && lvl.kind == ActionKind::Emit) lvl.cased = true;
+        lvl.cased = (def.cased && lvl.kind == ActionKind::Emit);
 
     bool anyMapped = false;
     for (const auto& lvl : def.levels)
@@ -135,8 +135,7 @@ bool LayoutDocument::copyKey(unsigned vk)
 bool LayoutDocument::pasteKey(unsigned vk)
 {
     if (!m_clip) return false;
-    pushUndo();
-    m_layout.setKey(vk, *m_clip);
+    setKeyDef(vk, *m_clip); // recomputes cased flags for the destination VK
     return true;
 }
 

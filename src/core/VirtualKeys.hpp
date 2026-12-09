@@ -4,12 +4,13 @@
 // by KBDLLHOOKSTRUCT::vkCode), but this header intentionally does NOT include
 // <windows.h>, so the layout core and its tests stay platform-independent.
 //
-// Layout JSON files address keys by name ("A", "Space", "OEM_1", "0xBA"),
-// which we resolve to codes here.
+// Layout JSON files address keys by name ("A", "Space", "OEM_1", "OEM_102",
+// "0xBA"), which we resolve to codes here using locale-independent ASCII rules.
 #pragma once
 
+#include "Ascii.hpp"
+
 #include <string>
-#include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <optional>
@@ -40,7 +41,7 @@ enum : unsigned {
     Multiply = 0x6A, Add = 0x6B, Separator = 0x6C,
     Subtract = 0x6D, Decimal = 0x6E, Divide = 0x6F,
 
-    // OEM keys on a US layout:
+    // OEM keys on US / ISO layouts:
     OEM_1      = 0xBA, // ;:
     OEM_Plus   = 0xBB, // =+
     OEM_Comma  = 0xBC, // ,<
@@ -49,23 +50,31 @@ enum : unsigned {
     OEM_2      = 0xBF, // /?
     OEM_3      = 0xC0, // `~
     OEM_4      = 0xDB, // [{
-    OEM_5      = 0xDC, // backslash |
+    OEM_5      = 0xDC, // backslash | (or #~ on ISO)
     OEM_6      = 0xDD, // ]}
     OEM_7      = 0xDE, // '"
+    OEM_8      = 0xDF, // miscellaneous OEM
+    OEM_102    = 0xE2, // ISO 102nd key (<>| next to Left Shift)
 };
 
-// Parse "0x1B" / "27" numeric spellings. Returns nullopt on failure.
+// Parse "0x1B" / "27" numeric spellings. Returns nullopt on failure or out-of-range VK.
 inline std::optional<unsigned> parseNumeric(const std::string& s)
 {
-    if (s.empty()) return std::nullopt;
+    if (s.empty() || s[0] == '+' || s[0] == '-') return std::nullopt;
     try {
         size_t idx = 0;
-        unsigned long v;
-        if (s.size() > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X'))
-            v = std::stoul(s.substr(2), &idx, 16), idx += 2;
-        else
+        unsigned long v = 0;
+        if (s.size() > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
+            for (size_t i = 2; i < s.size(); ++i)
+                if (!ascii::isHexDigit(s[i])) return std::nullopt;
+            v = std::stoul(s.substr(2), &idx, 16);
+            idx += 2;
+        } else {
+            for (char c : s)
+                if (!ascii::isDigit(c)) return std::nullopt;
             v = std::stoul(s, &idx, 10);
-        if (idx != s.size()) return std::nullopt;
+        }
+        if (idx != s.size() || v < 0x01 || v > 0xFE) return std::nullopt;
         return static_cast<unsigned>(v);
     } catch (...) {
         return std::nullopt;
@@ -78,10 +87,8 @@ inline std::optional<unsigned> fromName(const std::string& raw)
 {
     if (raw.empty()) return std::nullopt;
 
-    // Uppercase copy for case-insensitive matching.
-    std::string s;
-    s.reserve(raw.size());
-    for (char c : raw) s += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    // Locale-independent ASCII uppercase copy (safe in tr_TR and all locales).
+    const std::string s = ascii::upper(raw);
 
     // Single character letter/digit.
     if (s.size() == 1) {
@@ -91,12 +98,12 @@ inline std::optional<unsigned> fromName(const std::string& raw)
     }
 
     // Friendly names.
-    if (s == "SPACE")     return Space;
-    if (s == "ENTER" || s == "RETURN") return Enter;
-    if (s == "TAB")       return Tab;
-    if (s == "BACKSPACE" || s == "BACK") return Back;
-    if (s == "ESC" || s == "ESCAPE")     return Escape;
-    if (s == "CAPSLOCK" || s == "CAPITAL") return Capital;
+    if (s == "SPACE")                       return Space;
+    if (s == "ENTER" || s == "RETURN")      return Enter;
+    if (s == "TAB")                         return Tab;
+    if (s == "BACKSPACE" || s == "BACK")    return Back;
+    if (s == "ESC" || s == "ESCAPE")        return Escape;
+    if (s == "CAPSLOCK" || s == "CAPITAL")  return Capital;
 
     // OEM_n style.
     if (s == "OEM_1")      return OEM_1;
@@ -106,27 +113,36 @@ inline std::optional<unsigned> fromName(const std::string& raw)
     if (s == "OEM_5")      return OEM_5;
     if (s == "OEM_6")      return OEM_6;
     if (s == "OEM_7")      return OEM_7;
+    if (s == "OEM_8")      return OEM_8;
+    if (s == "OEM_102")    return OEM_102;
     if (s == "OEM_PLUS")   return OEM_Plus;
     if (s == "OEM_MINUS")  return OEM_Minus;
     if (s == "OEM_COMMA")  return OEM_Comma;
     if (s == "OEM_PERIOD") return OEM_Period;
 
     // Named punctuation aliases (nicer to read in JSON).
-    if (s == "SEMICOLON")    return OEM_1;
-    if (s == "SLASH")        return OEM_2;
-    if (s == "BACKTICK" || s == "GRAVE") return OEM_3;
-    if (s == "LBRACKET")     return OEM_4;
-    if (s == "BACKSLASH")    return OEM_5;
-    if (s == "RBRACKET")     return OEM_6;
+    if (s == "SEMICOLON")                  return OEM_1;
+    if (s == "SLASH")                      return OEM_2;
+    if (s == "BACKTICK" || s == "GRAVE")   return OEM_3;
+    if (s == "LBRACKET")                   return OEM_4;
+    if (s == "BACKSLASH")                  return OEM_5;
+    if (s == "RBRACKET")                   return OEM_6;
     if (s == "QUOTE" || s == "APOSTROPHE") return OEM_7;
+    if (s == "ISO_BACKSLASH")              return OEM_102;
     if (s == "EQUALS" || s == "PLUS")      return OEM_Plus;
     if (s == "MINUS" || s == "DASH")       return OEM_Minus;
-    if (s == "COMMA")        return OEM_Comma;
+    if (s == "COMMA")                      return OEM_Comma;
     if (s == "PERIOD" || s == "DOT")       return OEM_Period;
 
-    // Numpad.
+    // Numpad digits & operators.
     if (s.rfind("NUMPAD", 0) == 0 && s.size() == 7 && s[6] >= '0' && s[6] <= '9')
         return static_cast<unsigned>(Numpad0 + (s[6] - '0'));
+    if (s == "MULTIPLY" || s == "NUMPAD_MULTIPLY")   return Multiply;
+    if (s == "ADD" || s == "NUMPAD_ADD")             return Add;
+    if (s == "SEPARATOR" || s == "NUMPAD_SEPARATOR") return Separator;
+    if (s == "SUBTRACT" || s == "NUMPAD_SUBTRACT")   return Subtract;
+    if (s == "DECIMAL" || s == "NUMPAD_DECIMAL")     return Decimal;
+    if (s == "DIVIDE" || s == "NUMPAD_DIVIDE")       return Divide;
 
     // Numeric fallback ("0xBA", "186").
     return parseNumeric(raw);
@@ -157,16 +173,24 @@ inline std::string toName(unsigned vk)
         case OEM_5:      return "OEM_5";
         case OEM_6:      return "OEM_6";
         case OEM_7:      return "OEM_7";
+        case OEM_8:      return "OEM_8";
+        case OEM_102:    return "OEM_102";
         case OEM_Plus:   return "OEM_PLUS";
         case OEM_Minus:  return "OEM_MINUS";
         case OEM_Comma:  return "OEM_COMMA";
         case OEM_Period: return "OEM_PERIOD";
+        case Multiply:   return "NUMPAD_MULTIPLY";
+        case Add:        return "NUMPAD_ADD";
+        case Separator:  return "NUMPAD_SEPARATOR";
+        case Subtract:   return "NUMPAD_SUBTRACT";
+        case Decimal:    return "NUMPAD_DECIMAL";
+        case Divide:     return "NUMPAD_DIVIDE";
         default: break;
     }
     if (vk >= Numpad0 && vk <= Numpad9)
         return std::string("NUMPAD") + static_cast<char>('0' + (vk - Numpad0));
     // Fallback: hex numeric, which fromName() also accepts.
-    char buf[8];
+    char buf[16];
     std::snprintf(buf, sizeof(buf), "0x%02X", vk);
     return std::string(buf);
 }

@@ -8,15 +8,21 @@ A tiny, **100% offline** Windows tray application that lets you type in the
 - Static CRT → **no VC++ redistributable** required
 - UTF‑16 internally, full supplementary-plane (surrogate-pair) support
 - Fast startup, small executable
-- Runs in the system tray; toggle on/off with a double-click
-- **JSON layout** with Shift/AltGr levels, dead keys, ligatures, and Caps-Lock
-  policy — **hot-reloads** on save, no recompile
+- Runs in the system tray with distinct **ON / OFF** status icons; toggle with a
+  double-click or **`Ctrl+Shift+U`** (configurable in `config.ini`)
+- **JSON layout** with Shift/AltGr levels, dead keys, compose sequences,
+  ligatures, and Caps-Lock policy — **hot-reloads** on save in both the hook
+  app and the TSF IME
+- Bundled **Qocho Old Uyghur Regular v1.001** (109 glyphs, full OpenType joining
+  + GPOS mark anchors) and corrected **Noto Serif Old Uyghur**
 - Bundled canonical **normalization** (combining-mark ordering + composition)
-- Portable core with a **unit-test suite** (runs in CI on every push)
-- Optional **graphical Layout Designer** and a native **TSF IME** backend
+- Portable core with a **124-test suite** (runs in CI with MSVC `/W4 /WX` and
+  GCC ASan/UBSan on every push)
+- Branded **graphical Layout Designer** (renders Old Uyghur out of the box with
+  no system font install required) and a native **TSF IME** backend
 
-> **Version 1.0.0.** See the [changelog](CHANGELOG.md) and the
-> [1.0.0 release notes](docs/RELEASE_NOTES_1.0.0.md).
+> **Version 1.2.0.** See the [changelog](CHANGELOG.md) and the
+> [1.2.0 release notes](docs/RELEASE_NOTES_1.2.0.md).
 
 ## Documentation
 
@@ -27,7 +33,7 @@ A tiny, **100% offline** Windows tray application that lets you type in the
 | [Developer Guide](docs/DEVELOPER_GUIDE.md) | Build, test, debug, package |
 | [CI & Push](docs/CI_AND_PUSH.md) | Remote setup, CI pipeline, releases |
 | [Roadmap](docs/ROADMAP.md) | What's next |
-| [Release Notes 1.0.0](docs/RELEASE_NOTES_1.0.0.md) | Highlights, migration, known limits |
+| [Release Notes 1.2.0](docs/RELEASE_NOTES_1.2.0.md) | v1.2.0 overhaul highlights, Qocho v1.001, TSF & Designer fixes |
 | [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security](SECURITY.md) · [Support](SUPPORT.md) | Project policies |
 
 ---
@@ -163,10 +169,10 @@ latency investigation.
 - CMake ≥ 3.20
 
 The app links `user32 gdi32 shell32 advapi32 ole32 uuid`. The C++20 sources
-build cleanly under both **MSVC** and **GCC 14** (`-std=c++20 -Wall -Wextra`,
-warning-free); the 74-test suite passes on both. The single source of truth for
-the version is the top-level **`VERSION`** file (read by CMake, `AppVersion.hpp`,
-the installer, and CI).
+build cleanly under both **MSVC** (`/W4 /WX`) and **GCC 14** (`-std=c++20 -Wall
+-Wextra -Werror`, warning-free + ASan/UBSan); the 124-test suite passes on
+both. The single source of truth for the version is the top-level **`VERSION`**
+file (read by CMake, `AppVersion.hpp`, the installer, and CI).
 
 ### Commands
 ```powershell
@@ -191,7 +197,10 @@ Stage the payload, then build the two packages (matches what CI does):
 # 1. Stage payload
 mkdir dist
 copy build\Release\AncientUyghurKeyboard.exe dist\
+copy build\Release\AncientUyghurDesigner.exe dist\
+copy build\Release\AncientUyghurTsf.dll dist\
 xcopy /E /I layouts dist\layouts
+xcopy /E /I fonts dist\fonts
 copy LICENSE dist\LICENSE ; copy README.md dist\README.md
 
 # 2. Installer (needs Inno Setup 6: `choco install innosetup`)
@@ -200,7 +209,7 @@ iscc "/DAppVersion=$(Get-Content VERSION)" "/DSourceDir=..\dist" installer\Ancie
 
 # 3. Portable ZIP (payload + portable.ini)
 copy installer\portable.ini dist\portable.ini
-Compress-Archive dist\* AncientUyghurKeyboard-portable.zip
+Compress-Archive dist\* AncientUyghurKeyboard_Portable.zip
 ```
 
 ---
@@ -405,19 +414,14 @@ on the first CI run.
 
 ---
 
-## Font note
+## Bundled Old Uyghur Fonts
 
-The corrected version of **Noto Serif Old Uyghur** is already included in this repository.
+Two ready-to-use OpenType Old Uyghur fonts are bundled in `fonts/`:
 
-Users do not need to download the font from Yandex Disk or any other external source.
+- **`fonts/QochoOldUyghur-Regular.ttf` (`v1.001`, recommended)** — Complete 109-glyph OpenType typeface covering `U+10F70–U+10FAF`, Manichaean Double Dot Within Dot (`U+10AF2`), Tatweel (`U+0640`), Dotted Circle (`U+25CC`), ZWJ (`U+200D`), ZWNJ (`U+200C`), and No-Break Space (`U+00A0`), with full contextual joining (`init`, `medi`, `fina`, `rclt`), ligatures (`rlig`, `dlig`), and `abvm`/`blwm`/`mark` GPOS mark anchoring. The Setup installer offers to install **Qocho Old Uyghur Regular v1.001** automatically, and the Layout Designer loads it privately out of the box.
+- **`fonts/NotoSerifOldUyghur-Regular.ttf`** — Corrected edition of Noto Serif Old Uyghur (uninstall any older system copy before installing to avoid version conflicts).
 
-Before installing the included font, users should uninstall any previously installed version of **Noto Serif Old Uyghur** to avoid conflicts.
-
-The font can be found in:
-
-  fonts/NotoSerifOldUyghur-Regular.ttf
-
-For the best typing and rendering experience, LibreOffice is recommended.
+For the best typing and OpenType shaping experience, **LibreOffice Writer**, **Firefox/Chrome/Edge**, or **XeLaTeX/LuaLaTeX** are recommended.
 
 ---
 

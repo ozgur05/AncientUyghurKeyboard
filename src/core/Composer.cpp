@@ -31,6 +31,17 @@ void Composer::reset()
     m_composeBuf.clear();
 }
 
+void Composer::resyncWindow(const std::u32string& tail)
+{
+    m_pendingDead.clear();
+    m_composing = false;
+    m_composeBuf.clear();
+    if (tail.size() > kWindow)
+        m_recent = tail.substr(tail.size() - kWindow);
+    else
+        m_recent = tail;
+}
+
 void Composer::notifyPassThroughKey(unsigned vk)
 {
     if (isModifierVk(vk))
@@ -86,6 +97,13 @@ EmitOp Composer::commit(const std::u32string& produced)
     EmitOp op;
     op.suppress = true;
 
+    // Standalone normalized form (used if TSF detects external caret movement).
+    std::u32string standalone = produced;
+    if (m_layout && m_layout->normalize())
+        standalone = normalizer::toNFC(standalone);
+    standalone = applyLigatures(standalone);
+    op.rawCommit = standalone;
+
     const std::u32string base = m_recent;
     std::u32string processed;
     processed.reserve(base.size() + produced.size());
@@ -99,8 +117,9 @@ EmitOp Composer::commit(const std::u32string& produced)
 
     // Diff the tracked tail against the new desired tail.
     size_t p = commonPrefix(base, processed);
-    op.backspaces      = static_cast<int>(base.size() - p);
-    op.backspacesUtf16 = unicode::utf16Length(base.substr(p));
+    op.expectedDelete  = base.substr(p);
+    op.backspaces      = static_cast<int>(op.expectedDelete.size());
+    op.backspacesUtf16 = unicode::utf16Length(op.expectedDelete);
     op.insert          = processed.substr(p);
 
     // Update the window (cap to the last kWindow codepoints).
@@ -146,28 +165,40 @@ EmitOp Composer::process(const KeyInput& in)
         if (!m_recent.empty()) m_recent.pop_back();
         return none; // let the app delete
     }
+    if (in.vk == vk::Escape) {
+        if (!m_pendingDead.empty()) {
+            m_pendingDead.clear();
+            EmitOp o; o.suppress = true;
+            return o; // swallow Escape to cancel dead key without closing dialogs
+        }
+    }
     if (in.vk == vk::Enter || in.vk == vk::Tab) {
         EmitOp o;
         if (!m_pendingDead.empty()) {
             const DeadKey* dk = m_layout->deadKey(m_pendingDead);
-            if (dk && !dk->standalone.empty()) o.insert = dk->standalone;
+            std::u32string standalone = dk ? dk->standalone : std::u32string();
             m_pendingDead.clear();
+            if (!standalone.empty())
+                o = commit(standalone); // run NFC/ligature reconciliation before boundary
         }
         m_recent.clear();          // hard boundary
         o.suppress = false;        // Enter/Tab still passes through
         return o;
     }
     if (in.vk == vk::Space) {
-        if (!m_pendingDead.empty()) {
+        if (!m_pendingDead.empty() && !in.altgr) {
             // Dead + Space -> the spacing (standalone) diacritic.
             const DeadKey* dk = m_layout->deadKey(m_pendingDead);
             std::u32string standalone = dk ? dk->standalone : std::u32string();
             m_pendingDead.clear();
-            EmitOp o = commit(standalone);
-            return o; // suppress the space, emit the diacritic
+            return commit(standalone); // suppress the space, emit the diacritic
         }
-        m_recent.clear();          // word boundary
-        return none;               // space passes through
+        // Check whether Space has an explicit mapping at this modifier level
+        // (e.g. AltGr+Space -> U+00A0 No-Break Space, or a custom Designer key).
+        if (!m_layout->resolve(in.vk, in.shift, in.altgr, in.caps)) {
+            m_recent.clear();          // word boundary
+            return none;               // unmapped space passes through
+        }
     }
 
     // ---- Layout lookup ---------------------------------------------------
@@ -179,7 +210,9 @@ EmitOp Composer::process(const KeyInput& in)
             const DeadKey* dk = m_layout->deadKey(m_pendingDead);
             std::u32string standalone = dk ? dk->standalone : std::u32string();
             m_pendingDead.clear();
-            EmitOp o = commit(standalone);
+            EmitOp o;
+            if (!standalone.empty())
+                o = commit(standalone);
             m_recent.clear();      // unmapped key may move the caret
             o.suppress = false;    // also let the physical key through
             return o;
@@ -222,10 +255,12 @@ EmitOp Composer::process(const KeyInput& in)
         if (dk) {
             char32_t nextCp = produced.empty() ? 0 : produced[0];
             auto it = dk->compositions.find(nextCp);
-            if (it != dk->compositions.end())
-                produced = it->second;                 // composed form
-            else
-                produced = dk->standalone + produced;   // no match: diacritic + letter
+            if (it != dk->compositions.end()) {
+                std::u32string rest = produced.size() > 1 ? produced.substr(1) : std::u32string();
+                produced = it->second + rest;          // composed form + any trailing codepoints
+            } else {
+                produced = dk->standalone + produced;  // no match: diacritic + letter
+            }
         }
     }
     return commit(produced);

@@ -8,12 +8,13 @@
 #include "KeyboardEngine.h"
 #include "InstallerHelper.h"
 #include "win/ScopedResources.h"
+#include "win/WinPaths.h"
 #include "core/KeyboardLayoutManager.hpp"
 
 class Application {
 public:
     Application()  = default;
-    ~Application() = default;
+    ~Application();
 
     // Full run: init subsystems, pump messages, clean up. Returns exit code.
     int Run(HINSTANCE hInstance);
@@ -23,6 +24,7 @@ public:
 
 private:
     bool InitInstance();
+    void InitSharedState();
     void Shutdown();
     void ReportInstallStatus();   // log + toast first-install / upgrade
 
@@ -33,29 +35,43 @@ private:
     bool RescanLayoutsIfDirChanged(bool force = false);
     void CheckLayoutReload();                  // poll dir & active file; reload on change
 
-    // Tray helpers.
+    // Tray & icon helpers.
+    void BuildTrayIcons();
+    void DestroyTrayIcons();
+    HICON ActiveTrayIcon() const;
     void AddTrayIcon();
     void RemoveTrayIcon();
-    void UpdateTrayTip();
+    void UpdateTrayIconAndTip();
     void ShowContextMenu();
     void Notify(const wchar_t* title, const wchar_t* text, bool error);
 
+    // Actions.
     void ToggleEnabled();
-    void LaunchDesigner();   // start the graphical layout editor
+    void LaunchDesigner();
+    void OpenLayoutsFolder();
+    void InstallBundledFonts();
+    void ShowAboutDialog();
+    bool IsRunAtStartupEnabled() const;
+    void SetRunAtStartup(bool enable);
 
-    // Hidden window that receives tray + menu + timer messages.
+    // Hidden top-level window that receives tray, broadcast, session, and timer messages.
     static LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
     LRESULT HandleMessage(HWND, UINT, WPARAM, LPARAM);
 
-    HINSTANCE       m_hInstance     = nullptr;
-    HWND            m_hwnd          = nullptr;
-    ScopedHandle    m_instanceMutex;           // single-instance / installer AppMutex (RAII)
-    NOTIFYICONDATAW m_nid           = {};
+    HINSTANCE              m_hInstance          = nullptr;
+    HWND                   m_hwnd               = nullptr;
+    UINT                   m_msgTaskbarCreated  = 0;
+    ScopedHandle           m_instanceMutex;      // single-instance / installer AppMutex
+    ScopedHandle           m_sharedMap;          // IPC mapping for TSF coexistence
+    win::SharedInputState* m_sharedState        = nullptr;
+    NOTIFYICONDATAW        m_nid                = {};
+    HICON                  m_iconOn             = nullptr;
+    HICON                  m_iconOff            = nullptr;
 
-    Config                        m_config;
-    core::KeyboardLayoutManager   m_manager;   // owns layouts + active pointer
-    KeyboardEngine                m_engine;
-    InstallerHelper::Result       m_install;   // resolved data root + launch kind
+    Config                      m_config;
+    core::KeyboardLayoutManager m_manager;   // owns layouts + active pointer
+    KeyboardEngine              m_engine;
+    InstallerHelper::Result     m_install;   // resolved data root + launch kind
 
     // Menu id -> layout id, rebuilt each time the context menu is shown.
     std::vector<std::string> m_menuLayoutIds;

@@ -2,11 +2,11 @@
 #include "VirtualKeys.hpp"
 #include "Unicode.hpp"
 #include "PathUtf8.hpp"
+#include "Ascii.hpp"
 
 #include <fstream>
 #include <sstream>
 #include <map>
-#include <cctype>
 #include <cmath>
 
 namespace core {
@@ -40,7 +40,7 @@ std::optional<char32_t> parseCodepointToken(const json::Value& v, std::string& e
     if (v.isString()) {
         const std::string& s = v.asString();
         std::string t;
-        for (char c : s) if (!std::isspace(static_cast<unsigned char>(c))) t += c;
+        for (char c : s) if (!ascii::isSpace(c)) t += c;
         if (t.empty()) { err = "empty codepoint token"; return std::nullopt; }
         try {
             std::string digits;
@@ -58,6 +58,13 @@ std::optional<char32_t> parseCodepointToken(const json::Value& v, std::string& e
             if (digits.empty() || digits[0] == '+' || digits[0] == '-') {
                 err = "invalid codepoint token: " + s;
                 return std::nullopt;
+            }
+            for (char c : digits) {
+                const bool ok = (base == 16) ? ascii::isHexDigit(c) : ascii::isDigit(c);
+                if (!ok) {
+                    err = "invalid codepoint token (trailing characters): " + s;
+                    return std::nullopt;
+                }
             }
             size_t pos = 0;
             unsigned long cp = std::stoul(digits, &pos, base);
@@ -140,7 +147,10 @@ bool LayoutParser::Builder::parseAction(const json::Value& node,
     if (node.isObject()) {
         if (node.contains("dead")) {
             const auto& d = node["dead"];
-            if (!d.isString()) { errors.push_back(ctx + ": 'dead' must be a string id"); return false; }
+            if (!d.isString() || d.asString().empty()) {
+                errors.push_back(ctx + ": 'dead' must be a non-empty string id");
+                return false;
+            }
             out.kind = ActionKind::DeadKey;
             out.deadKey = d.asString();
             return true;

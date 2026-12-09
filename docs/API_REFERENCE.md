@@ -48,7 +48,8 @@ Key methods:
   **O(buffer length)**, independent of table size.
 - `const KeyAction* resolve(unsigned vk, bool shift, bool altGr, bool caps) const`
   — the effective action for a key, honoring Caps-Lock policy and level fallback
-  (Shift→Base for cased letters; AltGr→Base). `nullptr` if unmapped.
+  (Shift→Base for cased letters; Shift+AltGr→AltGr; unmapped AltGr returns
+  `nullptr` so `Ctrl+Alt` shortcuts and OS `AltGr` symbols pass through).
 - `ComposeMatch composeLookup(const std::u32string& buffer, std::u32string& out) const`
   — `None` / `Prefix` / `Exact` (sets `out` on `Exact`).
 

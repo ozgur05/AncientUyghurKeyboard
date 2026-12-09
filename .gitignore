@@ -21,6 +21,3 @@ cmake_install.cmake
 *.exe
 *.pdb
 *.ilk
-
-# Local assets you may add
-src/app.ico
