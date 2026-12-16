@@ -599,7 +599,7 @@ void Application::ShowAboutDialog()
         L"Active layout: " + layout + L"\n" +
         L"Toggle shortcut: " + hk + L"\n" +
         L"Data folder: " + m_install.dataRoot + (m_install.portable ? L" (portable)" : L"") + L"\n\n" +
-        L"Bundled fonts: Qocho Old Uyghur Regular v1.001 & Noto Serif Old Uyghur.\n"
+        L"Bundled fonts: Qocho Old Uyghur Regular v1.002 & Noto Serif Old Uyghur.\n"
         L"100% offline native Win32/C++20 keyboard & TSF input method.";
 
     MessageBoxW(m_hwnd, text.c_str(), L"About Ancient Uyghur Keyboard", MB_ICONINFORMATION | MB_OK);

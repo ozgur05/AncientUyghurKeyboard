@@ -561,7 +561,7 @@ void DesignerWindow::OnCommand(int id)
             std::wstring msg =
                 L"Ancient Uyghur Layout Designer v" + toW(buildinfo::version()) +
                 L"\n\nVisual editor for Ancient Uyghur JSON keyboard layouts.\n"
-                L"Rendered with Qocho Old Uyghur Regular v1.001.";
+                L"Rendered with Qocho Old Uyghur Regular v1.002.";
             MessageBoxW(m_hwnd, msg.c_str(), L"About Layout Designer", MB_ICONINFORMATION);
             break;
         }

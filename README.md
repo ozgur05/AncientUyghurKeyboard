@@ -13,10 +13,10 @@ A tiny, **100% offline** Windows tray application that lets you type in the
 - **JSON layout** with Shift/AltGr levels, dead keys, compose sequences,
   ligatures, and Caps-Lock policy — **hot-reloads** on save in both the hook
   app and the TSF IME
-- Bundled **Qocho Old Uyghur Regular v1.001** (109 glyphs, full OpenType joining
-  + GPOS mark anchors) and corrected **Noto Serif Old Uyghur**
+- Bundled **Qocho Old Uyghur Regular v1.002** (109 glyphs, calibrated `145 u`
+  word spacing, full OpenType joining + GPOS mark anchors) and corrected **Noto Serif Old Uyghur**
 - Bundled canonical **normalization** (combining-mark ordering + composition)
-- Portable core with a **124-test suite** (runs in CI with MSVC `/W4 /WX` and
+- Portable core with a **125-test suite** (runs in CI with MSVC `/W4 /WX` and
   GCC ASan/UBSan on every push)
 - Branded **graphical Layout Designer** (renders Old Uyghur out of the box with
   no system font install required) and a native **TSF IME** backend
@@ -418,7 +418,7 @@ on the first CI run.
 
 Two ready-to-use OpenType Old Uyghur fonts are bundled in `fonts/`:
 
-- **`fonts/QochoOldUyghur-Regular.ttf` (`v1.001`, recommended)** — Complete 109-glyph OpenType typeface covering `U+10F70–U+10FAF`, Manichaean Double Dot Within Dot (`U+10AF2`), Tatweel (`U+0640`), Dotted Circle (`U+25CC`), ZWJ (`U+200D`), ZWNJ (`U+200C`), and No-Break Space (`U+00A0`), with full contextual joining (`init`, `medi`, `fina`, `rclt`), ligatures (`rlig`, `dlig`), and `abvm`/`blwm`/`mark` GPOS mark anchoring. The Setup installer offers to install **Qocho Old Uyghur Regular v1.001** automatically, and the Layout Designer loads it privately out of the box.
+- **`fonts/QochoOldUyghur-Regular.ttf` (`v1.002`, recommended)** — Complete 109-glyph OpenType typeface covering `U+10F70–U+10FAF`, Manichaean Double Dot Within Dot (`U+10AF2`), Tatweel (`U+0640`), Dotted Circle (`U+25CC`), ZWJ (`U+200D`), ZWNJ (`U+200C`), and No-Break Space (`U+00A0`), with calibrated `145 u` (`0.145 em`) word-space metrics (`U+0020`, `U+00A0`), full contextual joining (`init`, `medi`, `fina`, `rclt`), ligatures (`rlig`, `dlig`), and `abvm`/`blwm`/`mark` GPOS mark anchoring. The Setup installer offers to install **Qocho Old Uyghur Regular v1.002** automatically, and the Layout Designer loads it privately out of the box.
 - **`fonts/NotoSerifOldUyghur-Regular.ttf`** — Corrected edition of Noto Serif Old Uyghur (uninstall any older system copy before installing to avoid version conflicts).
 
 For the best typing and OpenType shaping experience, **LibreOffice Writer**, **Firefox/Chrome/Edge**, or **XeLaTeX/LuaLaTeX** are recommended.

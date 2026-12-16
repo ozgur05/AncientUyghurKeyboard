@@ -1,4 +1,4 @@
-// test_v120.cpp — unit tests for all v1.2.0 bug fixes, hardening, and Qocho v1.001 parity.
+// test_v120.cpp — unit tests for all v1.2.0 bug fixes, hardening, and Qocho v1.002 parity.
 #include "TestFramework.hpp"
 #include "../src/Json.hpp"
 #include "../src/core/Ascii.hpp"
@@ -15,10 +15,12 @@
 #include "../src/core/VirtualKeys.hpp"
 
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <set>
 #include <string>
+#include <vector>
 
 namespace fs = std::filesystem;
 using namespace core;
@@ -301,7 +303,7 @@ TEST(V120_QochoV1001Full32CodepointAndLigatureParity)
         0x10F78, 0x10F79, 0x10F7A, 0x10F7B, 0x10F7C, 0x10F7D, 0x10F7E, 0x10F7F,
         0x10F80, 0x10F81, 0x10F82, 0x10F83, 0x10F84, 0x10F85, 0x10F86, 0x10F87,
         0x10F88, 0x10F89,
-        // All 6 auxiliary & shaping codepoints in QochoOldUyghur-Regular v1.001
+        // All 6 auxiliary & shaping codepoints in QochoOldUyghur-Regular v1.002
         0x10AF2, 0x0640, 0x200C, 0x200D, 0x25CC, 0x00A0
     };
 
@@ -331,4 +333,109 @@ TEST(V120_QochoV1001Full32CodepointAndLigatureParity)
         for (char32_t req : requiredCps)
             CHECK(reachable.find(req) != reachable.end());
     }
+}
+
+TEST(V120_BundledQochoV1002SpaceMetricsAndProtectedGlyphs)
+{
+    const std::string fontPath = findRepoFile("fonts/QochoOldUyghur-Regular.ttf");
+    std::ifstream in(pathFromUtf8(fontPath), std::ios::binary);
+    CHECK(in.good());
+    if (!in.good()) return;
+
+    const std::vector<std::uint8_t> buf(
+        (std::istreambuf_iterator<char>(in)),
+        std::istreambuf_iterator<char>());
+    CHECK(buf.size() > 1024);
+    if (buf.size() <= 1024) return;
+
+    auto u16be = [&](std::size_t off) -> std::uint32_t {
+        return (static_cast<std::uint32_t>(buf[off]) << 8) | static_cast<std::uint32_t>(buf[off + 1]);
+    };
+    auto i16be = [&](std::size_t off) -> int {
+        return static_cast<int>(static_cast<std::int16_t>(u16be(off)));
+    };
+    auto u32be = [&](std::size_t off) -> std::uint32_t {
+        return (static_cast<std::uint32_t>(buf[off]) << 24)
+             | (static_cast<std::uint32_t>(buf[off + 1]) << 16)
+             | (static_cast<std::uint32_t>(buf[off + 2]) << 8)
+             | static_cast<std::uint32_t>(buf[off + 3]);
+    };
+
+    // TrueType sfnt version 0x00010000
+    CHECK_EQ(u32be(0), 0x00010000u);
+    const std::uint32_t numTables = u16be(4);
+    CHECK(numTables >= 10u);
+
+    auto findTable = [&](const char tag[4], std::uint32_t& outOff, std::uint32_t& outLen) -> bool {
+        for (std::uint32_t i = 0; i < numTables; ++i) {
+            const std::size_t rec = 12u + static_cast<std::size_t>(i) * 16u;
+            if (rec + 16u > buf.size()) return false;
+            if (buf[rec] == static_cast<std::uint8_t>(tag[0]) &&
+                buf[rec + 1] == static_cast<std::uint8_t>(tag[1]) &&
+                buf[rec + 2] == static_cast<std::uint8_t>(tag[2]) &&
+                buf[rec + 3] == static_cast<std::uint8_t>(tag[3])) {
+                outOff = u32be(rec + 8);
+                outLen = u32be(rec + 12);
+                return static_cast<std::size_t>(outOff) + static_cast<std::size_t>(outLen) <= buf.size();
+            }
+        }
+        return false;
+    };
+
+    std::uint32_t headOff = 0, headLen = 0;
+    std::uint32_t hheaOff = 0, hheaLen = 0;
+    std::uint32_t maxpOff = 0, maxpLen = 0;
+    std::uint32_t hmtxOff = 0, hmtxLen = 0;
+    std::uint32_t nameOff = 0, nameLen = 0;
+    CHECK(findTable("head", headOff, headLen));
+    CHECK(findTable("hhea", hheaOff, hheaLen));
+    CHECK(findTable("maxp", maxpOff, maxpLen));
+    CHECK(findTable("hmtx", hmtxOff, hmtxLen));
+    CHECK(findTable("name", nameOff, nameLen));
+
+    // head: 1000 UPM, fontRevision 1.002 (Fixed 16.16 = 0x00010083)
+    CHECK_EQ(u16be(headOff + 18), 1000u);
+    const std::uint32_t rev = u32be(headOff + 4);
+    CHECK_EQ(rev >> 16, 1u);
+    CHECK((rev & 0xFFFFu) >= 130u && (rev & 0xFFFFu) <= 132u);
+
+    // maxp & hhea: 109 glyphs, 109 full horizontal metrics
+    CHECK_EQ(u16be(maxpOff + 4), 109u);
+    CHECK_EQ(u16be(hheaOff + 34), 109u);
+    CHECK(hmtxLen >= 109u * 4u);
+
+    // Approved v1.002 space advances (U+0020 -> gid 92, U+00A0 -> gid 93) == 145
+    CHECK_EQ(u16be(hmtxOff + 92u * 4u), 145u);
+    CHECK_EQ(i16be(hmtxOff + 92u * 4u + 2u), 0);
+    CHECK_EQ(u16be(hmtxOff + 93u * 4u), 145u);
+    CHECK_EQ(i16be(hmtxOff + 93u * 4u + 2u), 0);
+
+    // Protected glyphs completely unchanged from v1.001
+    CHECK_EQ(u16be(hmtxOff + 70u * 4u), 515u);        // peuyg.fina
+    CHECK_EQ(i16be(hmtxOff + 70u * 4u + 2u), 49);
+    CHECK_EQ(u16be(hmtxOff + 54u * 4u), 604u);        // kaphuyg.fina_leshuyg.fina
+    CHECK_EQ(i16be(hmtxOff + 54u * 4u + 2u), 42);
+    CHECK_EQ(u16be(hmtxOff + 83u * 4u), 612u);        // peuyg.fina_leshuyg.fina
+    CHECK_EQ(i16be(hmtxOff + 83u * 4u + 2u), 37);
+
+    // name table: verify Mac Roman nameID 5 == "Version 1.002"
+    const std::uint32_t nameCount = u16be(nameOff + 2);
+    const std::uint32_t strStorage = u16be(nameOff + 4);
+    bool foundVersion1002 = false;
+    for (std::uint32_t i = 0; i < nameCount; ++i) {
+        const std::size_t nr = static_cast<std::size_t>(nameOff) + 6u + static_cast<std::size_t>(i) * 12u;
+        const std::uint32_t plat = u16be(nr);
+        const std::uint32_t nid  = u16be(nr + 6);
+        const std::uint32_t slen = u16be(nr + 8);
+        const std::uint32_t soff = u16be(nr + 10);
+        if (plat == 1u && nid == 5u) {
+            const std::size_t pos = static_cast<std::size_t>(nameOff) + strStorage + soff;
+            if (pos + slen <= buf.size()) {
+                std::string s(reinterpret_cast<const char*>(&buf[pos]), slen);
+                if (s == "Version 1.002")
+                    foundVersion1002 = true;
+            }
+        }
+    }
+    CHECK(foundVersion1002);
 }

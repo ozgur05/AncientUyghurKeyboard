@@ -2,7 +2,7 @@
 ;
 ; Builds AncientUyghurKeyboard_Setup.exe. Supports per-user and per-machine
 ; installs, silent install/uninstall, previous-version detection, bundled
-; Qocho Old Uyghur v1.001 font installation, and clean upgrades. User
+; Qocho Old Uyghur v1.002 font installation, and clean upgrades. User
 ; configuration and layouts live in %APPDATA% and are never deleted by
 ; (un)install, so settings and custom layouts survive upgrades and removal.
 ;
@@ -67,7 +67,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 Name: "startupicon"; Description: "Start Ancient Uyghur Keyboard automatically when I sign in"; GroupDescription: "Startup:"; Flags: unchecked
-Name: "installfont"; Description: "Install Qocho Old Uyghur Regular v1.001 font (recommended)"; GroupDescription: "Fonts:"
+Name: "installfont"; Description: "Install Qocho Old Uyghur Regular v1.002 font (recommended)"; GroupDescription: "Fonts:"
 
 [Files]
 Source: "{#SourceDir}\{#AppExeName}";      DestDir: "{app}";         Flags: ignoreversion
@@ -75,7 +75,7 @@ Source: "{#SourceDir}\{#DesignerExeName}"; DestDir: "{app}";         Flags: igno
 Source: "{#SourceDir}\{#TsfDllName}";      DestDir: "{app}";         Flags: ignoreversion
 Source: "{#SourceDir}\layouts\*";          DestDir: "{app}\layouts"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#SourceDir}\fonts\*";            DestDir: "{app}\fonts";   Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#SourceDir}\fonts\QochoOldUyghur-Regular.ttf"; DestDir: "{autofonts}"; FontInstall: "Qocho Old Uyghur"; Tasks: installfont; Flags: onlyifdoesntexist uninsneveruninstall
+Source: "{#SourceDir}\fonts\QochoOldUyghur-Regular.ttf"; DestDir: "{autofonts}"; FontInstall: "Qocho Old Uyghur"; Tasks: installfont; Flags: ignoreversion uninsneveruninstall
 Source: "{#SourceDir}\LICENSE";            DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "{#SourceDir}\README.md";          DestDir: "{app}"; DestName: "README.md";   Flags: ignoreversion
 

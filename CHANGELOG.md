@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+- **Updated bundled `Qocho Old Uyghur Regular` to `v1.002` (`fonts/QochoOldUyghur-Regular.ttf`)** — calibrates `U+0020` (`SPACE`) and `U+00A0` (`NO-BREAK SPACE`) advance widths from `200` units (`0.200 em`) to `145` units (`0.145 em`) to match classical *Uigurica [I]* (1908) word-spacing proportions while keeping all 109 glyph outlines, non-space glyph metrics, side bearings, and OpenType layout tables byte-for-byte identical to `v1.001`.
+
 ## [1.2.0] — 2026-12-09
 
 ### Added

@@ -2,7 +2,7 @@
 //
 // Owns a core::LayoutDocument and presents it: a double-buffered owner-drawn
 // keyboard canvas (ANSI/ISO), a layer selector, a live-typing preview powered
-// directly by core::Composer + privately loaded Qocho Old Uyghur Regular v1.001,
+// directly by core::Composer + privately loaded Qocho Old Uyghur Regular v1.002,
 // a validation panel, toolbar, status bar, and full File/Edit/View/Layout menus.
 #pragma once
 
