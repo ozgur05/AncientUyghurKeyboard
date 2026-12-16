@@ -21,8 +21,8 @@ A tiny, **100% offline** Windows tray application that lets you type in the
 - Branded **graphical Layout Designer** (renders Old Uyghur out of the box with
   no system font install required) and a native **TSF IME** backend
 
-> **Version 1.2.0.** See the [changelog](CHANGELOG.md) and the
-> [1.2.0 release notes](docs/RELEASE_NOTES_1.2.0.md).
+> **Version 1.2.1.** See the [changelog](CHANGELOG.md) and the
+> [1.2.1 release notes](docs/RELEASE_NOTES_1.2.1.md).
 
 ## Documentation
 
@@ -33,6 +33,7 @@ A tiny, **100% offline** Windows tray application that lets you type in the
 | [Developer Guide](docs/DEVELOPER_GUIDE.md) | Build, test, debug, package |
 | [CI & Push](docs/CI_AND_PUSH.md) | Remote setup, CI pipeline, releases |
 | [Roadmap](docs/ROADMAP.md) | What's next |
+| [Release Notes 1.2.1](docs/RELEASE_NOTES_1.2.1.md) | v1.2.1 patch release: bundled Qocho v1.002 calibrated word spacing |
 | [Release Notes 1.2.0](docs/RELEASE_NOTES_1.2.0.md) | v1.2.0 overhaul highlights, Qocho v1.001, TSF & Designer fixes |
 | [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security](SECURITY.md) · [Support](SUPPORT.md) | Project policies |
 

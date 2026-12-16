@@ -263,6 +263,38 @@ jobs:
           }
           Get-Content SHA256SUMS.txt
 
+      - name: Verify bundled and installer Qocho v1.002 font SHA-256
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $expectedFontHash = "ab004593f93dc41a275c18cfa09d2c29e97edd1f502abee708eee12c54fac232"
+          $distFontHash = (Get-FileHash -Algorithm SHA256 "dist\fonts\QochoOldUyghur-Regular.ttf").Hash.ToLower()
+          if ($distFontHash -ne $expectedFontHash) {
+            throw "dist font SHA-256 mismatch: got $distFontHash, expected $expectedFontHash"
+          }
+          Write-Host "  [ OK ] dist\fonts\QochoOldUyghur-Regular.ttf SHA-256 matches Qocho v1.002 ($distFontHash)"
+
+          $verifyDir = Join-Path $PWD "installer_payload_verify"
+          if (Test-Path $verifyDir) { Remove-Item -Recurse -Force $verifyDir }
+          $instArgs = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /NOICONS /TASKS="""" /DIR=""$verifyDir"""
+          $p = Start-Process -FilePath ".\AncientUyghurKeyboard_Setup.exe" -ArgumentList $instArgs -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Silent installer verification failed with exit code $($p.ExitCode)" }
+
+          $installedFont = Join-Path $verifyDir "fonts\QochoOldUyghur-Regular.ttf"
+          if (-not (Test-Path $installedFont)) { throw "Installer did not extract fonts\QochoOldUyghur-Regular.ttf" }
+          $instFontHash = (Get-FileHash -Algorithm SHA256 $installedFont).Hash.ToLower()
+          if ($instFontHash -ne $expectedFontHash) {
+            throw "Installer font SHA-256 mismatch: got $instFontHash, expected $expectedFontHash"
+          }
+          Write-Host "  [ OK ] AncientUyghurKeyboard_Setup.exe contains Qocho v1.002 ($instFontHash)"
+
+          $unins = Join-Path $verifyDir "unins000.exe"
+          if (Test-Path $unins) {
+            Start-Process -FilePath $unins -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait | Out-Null
+            Start-Sleep -Seconds 2
+          }
+          if (Test-Path $verifyDir) { Remove-Item -Recurse -Force $verifyDir -ErrorAction SilentlyContinue }
+
       - name: Verify release
         shell: pwsh
         env:
@@ -289,7 +321,11 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
+          name: AncientUyghurKeyboard v${{ steps.ver.outputs.version }}
           body_path: ReleaseNotes.md
+          draft: false
+          prerelease: false
+          make_latest: true
           files: |
             AncientUyghurKeyboard_Setup.exe
             AncientUyghurKeyboard_Portable.zip

@@ -12,7 +12,7 @@
 
 #define AUK_VER_MAJOR 1
 #define AUK_VER_MINOR 2
-#define AUK_VER_PATCH 0
+#define AUK_VER_PATCH 1
 
-// String form, e.g. "1.2.0". Must match the numeric triple above.
-#define AUK_APP_VERSION_STR "1.2.0"
+// String form, e.g. "1.2.1". Must match the numeric triple above.
+#define AUK_APP_VERSION_STR "1.2.1"
