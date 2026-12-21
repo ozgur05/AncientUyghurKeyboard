@@ -20,7 +20,7 @@ struct HotkeySpec {
 class Config {
 public:
     // Load from disk (creating defaults if the file is missing).
-    void Load();
+    void Load(bool readOnly = false);
     // Persist current values to disk (preserving any unrecognized keys).
     void Save() const;
 
@@ -49,6 +49,7 @@ public:
     std::wstring        LayoutPath() const; // DataRoot()\layouts\<name>.json
 
 private:
+    bool         m_readOnly     = false;
     bool         m_enabled      = true;
     std::wstring m_layoutName   = L"old_uyghur";
     LogLevel     m_logLevel     = LogLevel::Info;

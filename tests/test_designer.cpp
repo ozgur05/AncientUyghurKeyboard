@@ -164,6 +164,7 @@ TEST(UnicodeNames_SearchByName)
 {
     auto r = UnicodeNames::search("ALEPH");
     CHECK(!r.empty());
+    if (r.empty()) return;
     CHECK_EQ(r[0].cp, char32_t(0x10F70));
 
     auto uy = UnicodeNames::search("old uyghur letter");
@@ -175,6 +176,7 @@ TEST(UnicodeNames_SearchByCodepoint)
     for (const char* q : { "U+10F70", "0x10F70", "10F70" }) {
         auto r = UnicodeNames::search(q);
         CHECK_EQ(r.size(), size_t(1));
+        if (r.empty()) continue;
         CHECK_EQ(r[0].cp, char32_t(0x10F70));
     }
     // Unnamed-but-valid scalar still returned so it can be inserted.
@@ -210,4 +212,33 @@ TEST(KeyCaps_EditableKeysHaveVk)
             if (c.editable && c.vk == vk) { found = true; break; }
         CHECK(found);
     }
+}
+
+TEST(Document_DirtyTracksSaveAcrossUndoRedoAndBranch)
+{
+    LayoutDocument doc;
+    doc.setKeyAction(vk::KeyA, Level::Base, emit(U"a"));
+    doc.markSaved();
+    doc.setKeyAction(vk::KeyB, Level::Base, emit(U"b"));
+    CHECK(doc.dirty());
+    CHECK(doc.undo());
+    CHECK_FALSE(doc.dirty());
+    CHECK(doc.undo());
+    CHECK(doc.dirty());
+    CHECK(doc.redo());
+    CHECK_FALSE(doc.dirty());
+    CHECK(doc.undo());
+    doc.setKeyAction(vk::KeyC, Level::Base, emit(U"c"));
+    CHECK(doc.dirty());
+    CHECK_FALSE(doc.canRedo());
+}
+
+TEST(Document_InvalidLevelAndExpiredHistory)
+{
+    LayoutDocument doc;
+    doc.setKeyAction(vk::KeyA, Level::Count, emit(U"x"));
+    CHECK_FALSE(doc.canUndo());
+    for (int i = 0; i < 101; ++i) doc.setNormalize(i % 2 != 0);
+    while (doc.undo()) {}
+    CHECK(doc.dirty());
 }

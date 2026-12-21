@@ -15,7 +15,7 @@ BOOL WINAPI DllMain(HINSTANCE hInst, DWORD reason, LPVOID)
     switch (reason) {
         case DLL_PROCESS_ATTACH:
             g_hInst = hInst;
-            DisableThreadLibraryCalls(hInst);
+            // The statically linked CRT needs thread attach/detach notifications.
             break;
         default:
             break;
@@ -39,7 +39,8 @@ STDAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, void** ppv)
 
 STDAPI DllCanUnloadNow()
 {
-    return (g_cRefDll == 0 && g_cLocks == 0) ? S_OK : S_FALSE;
+    return (InterlockedCompareExchange(&g_cRefDll, 0, 0) == 0 &&
+            InterlockedCompareExchange(&g_cLocks, 0, 0) == 0) ? S_OK : S_FALSE;
 }
 
 STDAPI DllUnregisterServer()

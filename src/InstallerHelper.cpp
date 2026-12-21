@@ -43,7 +43,9 @@ InstallerHelper::Result InstallerHelper::Startup()
 
     // Gather facts for detection.
     std::error_code ec;
-    const bool dataDirExisted = fs::exists(fs::path(r.dataRoot), ec);
+    // A fresh portable ZIP already contains its data directory and layouts.
+    const bool dataDirExisted = fs::exists(fs::path(r.dataRoot), ec) &&
+                                (!r.portable || fs::exists(fs::path(markerPath), ec));
     const bool configExisted  = fs::exists(fs::path(configPath), ec);
     const auto stored         = VersionManager::ReadMarker(markerPath);
     const auto current        = VersionManager::Current();

@@ -1,8 +1,10 @@
 #include "AutoMigration.h"
 #include "Logger.h"
 #include "win/WinPaths.h"
+#include "win/LayoutFiles.h"
 #include "core/Migration.hpp"
 #include "core/LayoutParser.hpp"
+#include "core/LayoutValidator.hpp"
 #include "core/PathUtf8.hpp"
 #include "core/Ascii.hpp"
 
@@ -15,15 +17,13 @@
 namespace fs = std::filesystem;
 
 namespace {
-// Extract meta.version from a layout JSON file. Returns 0 on failure.
-int LayoutMetaVersion(const fs::path& path)
+// A broken or unreadable file has an unknown version.
+std::optional<int> LayoutMetaVersion(const fs::path& path)
 {
-    std::error_code ec;
-    if (!fs::exists(path, ec)) return 0;
     auto result = core::LayoutParser::parseFile(core::pathToUtf8(path));
-    if (result.layout.has_value())
+    if (result.ok() && core::LayoutValidator::validate(*result.layout).ok())
         return result.layout->meta().version;
-    return 0;
+    return std::nullopt;
 }
 
 // Collect the ".json" stems in a directory (layout ids). Missing dir -> empty.
@@ -32,8 +32,8 @@ std::vector<std::string> LayoutIdsIn(const std::wstring& dir)
     std::vector<std::string> ids;
     std::error_code ec;
     if (!fs::is_directory(fs::path(dir), ec)) return ids;
-    for (const auto& e : fs::directory_iterator(fs::path(dir), ec)) {
-        if (ec) break;
+    for (fs::directory_iterator it(fs::path(dir), ec), end; !ec && it != end; it.increment(ec)) {
+        const auto& e = *it;
         std::error_code fec;
         if (e.is_regular_file(fec) && !fec &&
             core::ascii::iequals(core::pathToUtf8(e.path().extension()), ".json")) {
@@ -93,27 +93,28 @@ int AutoMigration::SeedLayouts(const Paths& paths)
     std::map<std::string, int> bundledVersions, userVersions;
     for (const auto& id : bundled) {
         fs::path src = fs::path(paths.bundledLayoutsDir) / core::pathFromUtf8(id + ".json");
-        bundledVersions[id] = LayoutMetaVersion(src);
+        if (auto version = LayoutMetaVersion(src)) bundledVersions[id] = *version;
     }
     for (const auto& id : existing) {
         fs::path dst = fs::path(paths.userLayoutsDir) / core::pathFromUtf8(id + ".json");
-        userVersions[id] = LayoutMetaVersion(dst);
+        if (!bundledVersions.contains(id)) continue;
+        if (auto version = LayoutMetaVersion(dst)) userVersions[id] = *version;
     }
     auto toUpgrade = core::Migration::planLayoutUpgrade(bundledVersions, userVersions);
     for (const auto& id : toUpgrade) {
         fs::path src = fs::path(paths.bundledLayoutsDir) / core::pathFromUtf8(id + ".json");
         fs::path dst = fs::path(paths.userLayoutsDir)    / core::pathFromUtf8(id + ".json");
-        fs::path bak = fs::path(paths.userLayoutsDir)    / core::pathFromUtf8(id + ".json.bak");
-        // Back up the old user file, then overwrite with the newer bundled one.
-        if (!fs::copy_file(dst, bak, fs::copy_options::overwrite_existing, ec) && ec)
-            Logger::Instance().Warn(L"Could not back up layout: " + win::Utf8ToWide(id));
-        ec.clear();
-        if (fs::copy_file(src, dst, fs::copy_options::overwrite_existing, ec)) {
+        const auto tmp = win::LayoutTempPath(dst.wstring());
+        if (!CopyFileW(src.c_str(), tmp.c_str(), TRUE)) {
+            Logger::Instance().Warn(L"Could not stage layout: " + win::Utf8ToWide(id));
+            continue;
+        }
+        if (win::PublishLayout(tmp, dst.wstring())) {
             ++actions;
             Logger::Instance().Info(L"Upgraded layout (backed up .bak): " + win::Utf8ToWide(id));
-        } else if (ec) {
-            Logger::Instance().Warn(L"Could not upgrade layout: " + win::Utf8ToWide(id));
-            ec.clear();
+        } else {
+            DeleteFileW(tmp.c_str());
+            Logger::Instance().Warn(L"Could not back up or upgrade layout: " + win::Utf8ToWide(id));
         }
     }
 
@@ -154,6 +155,7 @@ int AutoMigration::MigrateConfigFile(const core::InstallationStatus& status,
             if (!key.empty())
                 existing[key] = core::ascii::trim(s.substr(eq + 1));
         }
+        if (in.bad()) return 0;
     }
 
     core::Version from = status.previous.value_or(core::Version{});

@@ -36,10 +36,7 @@ void KeyboardEngine::SetLayout(const core::KeyboardLayout* layout)
 void KeyboardEngine::Enable(bool on)
 {
     m_enabled = on;
-    if (!on) {
-        m_composer.reset();
-        std::memset(m_suppressedVk, 0, sizeof(m_suppressedVk));
-    }
+    if (!on) m_composer.reset();
 }
 
 bool KeyboardEngine::Install()
@@ -47,6 +44,7 @@ bool KeyboardEngine::Install()
     if (m_hook)
         return true;
 
+    m_toggleHeld = false;
     ResyncModifiersFromOS();
     std::memset(m_suppressedVk, 0, sizeof(m_suppressedVk));
 
@@ -180,7 +178,7 @@ bool KeyboardEngine::ShouldBypassForWindow(HWND fg, DWORD* outFgThreadId) const
     // 2. If the foreground root window belongs to AncientUyghurDesigner.exe,
     //    yield so Designer's dialogs receive unhooked ASCII and its Live Preview
     //    runs its own Composer over the draft layout without double-hooking.
-    HWND root = GetAncestor(fg, GA_ROOT);
+    HWND root = GetAncestor(fg, GA_ROOTOWNER);
     if (!root) root = fg;
     wchar_t cls[64] = {};
     if (GetClassNameW(root, cls, 63) > 0) {
@@ -234,6 +232,7 @@ LRESULT CALLBACK KeyboardEngine::HookProc(int code, WPARAM wParam, LPARAM lParam
 bool KeyboardEngine::HandleKeyUp(const KBDLLHOOKSTRUCT& info)
 {
     const unsigned vk = info.vkCode & 0xFFu;
+    if (vk == m_toggleHotkey.vk) m_toggleHeld = false;
     if (m_suppressedVk[vk]) {
         m_suppressedVk[vk] = false;
         return true;
@@ -248,33 +247,15 @@ bool KeyboardEngine::HandleKeyDown(const KBDLLHOOKSTRUCT& info)
         return false;
 
     // Never route pure modifier key events to the composer.
-    switch (info.vkCode) {
-        case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT:
-        case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL:
-        case VK_MENU: case VK_LMENU: case VK_RMENU:
-        case VK_LWIN: case VK_RWIN:
-        case VK_CAPITAL:
-            return false;
-        default:
-            break;
-    }
+    if (core::vk::isModifier(info.vkCode)) return false;
+    if (m_toggleHeld && info.vkCode == m_toggleHotkey.vk)
+        return true; // auto-repeat until the physical key is released
 
     // Reconcile hardware modifier tracker against OS async key state BEFORE
     // SendEdits runs. This clears any modifier that was released on a UAC /
     // Win+L Secure Desktop (where user-desktop hooks do not receive key-ups),
     // while picking up modifiers held before the hook was installed.
-    auto syncMod = [](bool& tracked, int vk) {
-        const bool osDown = (GetAsyncKeyState(vk) & 0x8000) != 0;
-        tracked = osDown;
-    };
-    syncMod(m_physLShift, VK_LSHIFT);
-    syncMod(m_physRShift, VK_RSHIFT);
-    syncMod(m_physLCtrl,  VK_LCONTROL);
-    syncMod(m_physRCtrl,  VK_RCONTROL);
-    syncMod(m_physLAlt,   VK_LMENU);
-    syncMod(m_physRAlt,   VK_RMENU);
-    syncMod(m_physLWin,   VK_LWIN);
-    syncMod(m_physRWin,   VK_RWIN);
+    ResyncModifiersFromOS();
 
     const bool shift = m_physLShift || m_physRShift || ((GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0);
     const bool ctrl  = m_physLCtrl  || m_physRCtrl  || ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0);
@@ -289,6 +270,7 @@ bool KeyboardEngine::HandleKeyDown(const KBDLLHOOKSTRUCT& info)
         if (ctrl == m_toggleHotkey.ctrl &&
             shift == m_toggleHotkey.shift &&
             altAny == m_toggleHotkey.alt) {
+            m_toggleHeld = true;
             Enable(!m_enabled);
             m_suppressedVk[info.vkCode & 0xFFu] = true;
             if (m_notifyHwnd && m_toggleMsg != 0)
@@ -323,23 +305,19 @@ bool KeyboardEngine::HandleKeyDown(const KBDLLHOOKSTRUCT& info)
     in.caps  = caps;
 
     core::EmitOp op = m_composer.process(in);
-    if (!op.empty()) {
-        if (!op.suppress) {
-            // Flushing a pending dead key before Enter/Tab/unmapped key:
-            // inject the flushed text AND the triggering physical key together
-            // in one atomic SendInput batch, then suppress the original key-down
-            // (leaving m_suppressedVk false so its physical key-up completes normally).
-            SendEdits(op, &info);
-            return true;
-        }
-        SendEdits(op, nullptr);
+    if (!op.empty() && !SendEdits(op, op.suppress ? nullptr : &info)) {
+        // No input was delivered (e.g. to an elevated app). Let the physical
+        // key through and don't reconcile later against text we never sent.
+        m_composer.reset();
+        m_suppressedVk[info.vkCode & 0xFFu] = false;
+        return false;
     }
-    if (op.suppress)
-        m_suppressedVk[info.vkCode & 0xFFu] = true;
-    return op.suppress;
+    // A replayed trailing key-down still needs its physical key-up.
+    m_suppressedVk[info.vkCode & 0xFFu] = op.suppress;
+    return op.suppress || !op.empty();
 }
 
-void KeyboardEngine::SendEdits(const core::EmitOp& op, const KBDLLHOOKSTRUCT* trailingKey)
+bool KeyboardEngine::SendEdits(const core::EmitOp& op, const KBDLLHOOKSTRUCT* trailingKey)
 {
     std::vector<INPUT> inputs;
     inputs.reserve(static_cast<size_t>(op.backspaces) * 2 + op.insert.size() * 4 + 20);
@@ -354,7 +332,7 @@ void KeyboardEngine::SendEdits(const core::EmitOp& op, const KBDLLHOOKSTRUCT* tr
         { VK_LMENU,    0,                     true,  false },
         { VK_RMENU,    KEYEVENTF_EXTENDEDKEY, true,  false },
         { VK_LSHIFT,   0,                     false, true  },
-        { VK_RSHIFT,   KEYEVENTF_EXTENDEDKEY, false, true  },
+        { VK_RSHIFT,   0,                     false, true  },
     };
 
     std::vector<ModDesc> releasedMods;
@@ -407,68 +385,29 @@ void KeyboardEngine::SendEdits(const core::EmitOp& op, const KBDLLHOOKSTRUCT* tr
         inputs.push_back(u);
     }
 
-    // If a trailing physical key must follow atomically (dead-key flush before
-    // Enter/Tab/unmapped key), restore modifiers BEFORE the trailing key so the
-    // trailing key executes with the user's live Shift/Ctrl/Alt state.
-    if (trailingKey) {
-        bool altRestored = false;
-        for (const auto& mod : releasedMods) {
-            if (IsPhysicallyDown(mod.vk)) {
-                INPUT dn{}; dn.type = INPUT_KEYBOARD;
-                dn.ki.wVk = static_cast<WORD>(mod.vk);
-                dn.ki.dwFlags = mod.flags;
-                inputs.push_back(dn);
-                if (mod.isAlt) altRestored = true;
-            }
-        }
-        if (altRestored)
-            appendAltMenuMask(inputs);
+    // Restore modifiers in the same batch so physical key-ups cannot land
+    // between their synthetic release and re-press.
+    for (const auto& mod : releasedMods) {
+        INPUT dn{};
+        dn.type = INPUT_KEYBOARD;
+        dn.ki.wVk = static_cast<WORD>(mod.vk);
+        dn.ki.dwFlags = mod.flags;
+        inputs.push_back(dn);
+    }
+    if (altReleased) appendAltMenuMask(inputs);
 
+    if (trailingKey) {
         INPUT tk{};
         tk.type       = INPUT_KEYBOARD;
         tk.ki.wVk     = static_cast<WORD>(trailingKey->vkCode);
         tk.ki.wScan   = static_cast<WORD>(trailingKey->scanCode);
         tk.ki.dwFlags = (trailingKey->flags & LLKHF_EXTENDED) ? KEYEVENTF_EXTENDEDKEY : 0;
         inputs.push_back(tk);
-
-        m_injecting = true;
-        SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
-        m_injecting = false;
-        return;
     }
 
-    if (!inputs.empty()) {
-        m_injecting = true;
-        SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
-        m_injecting = false;
-    }
-
-    // --- Re-press ONLY modifiers that are STILL physically held on hardware.
-    //     Crucially, check IsPhysicallyDown() (updated exclusively by non-injected
-    //     hook events) rather than GetAsyncKeyState(), because our own synthetic
-    //     KEYEVENTF_KEYUP above cleared GetAsyncKeyState()! Append the 0xFF menu
-    //     mask after any restored Alt so releasing Right Alt later never activates
-    //     the application menu bar (SC_KEYMENU). ---
-    if (!releasedMods.empty()) {
-        std::vector<INPUT> restore;
-        restore.reserve(releasedMods.size() + 2);
-        bool altRestored = false;
-        for (const auto& mod : releasedMods) {
-            if (IsPhysicallyDown(mod.vk)) {
-                INPUT dn{}; dn.type = INPUT_KEYBOARD;
-                dn.ki.wVk = static_cast<WORD>(mod.vk);
-                dn.ki.dwFlags = mod.flags;
-                restore.push_back(dn);
-                if (mod.isAlt) altRestored = true;
-            }
-        }
-        if (altRestored)
-            appendAltMenuMask(restore);
-
-        if (!restore.empty()) {
-            m_injecting = true;
-            SendInput(static_cast<UINT>(restore.size()), restore.data(), sizeof(INPUT));
-            m_injecting = false;
-        }
-    }
+    m_injecting = true;
+    const UINT sent = SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
+    m_injecting = false;
+    if (sent != inputs.size()) m_composer.reset();
+    return sent != 0;
 }

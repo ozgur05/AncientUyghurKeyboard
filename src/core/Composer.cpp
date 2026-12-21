@@ -16,11 +16,6 @@ size_t commonPrefix(const std::u32string& a, const std::u32string& b)
     return i;
 }
 
-bool isModifierVk(unsigned vk)
-{
-    return vk == vk::Shift || vk == vk::Control || vk == vk::Menu ||
-           vk == vk::Capital || vk == vk::LWin || vk == vk::RWin;
-}
 } // namespace
 
 void Composer::reset()
@@ -44,7 +39,7 @@ void Composer::resyncWindow(const std::u32string& tail)
 
 void Composer::notifyPassThroughKey(unsigned vk)
 {
-    if (isModifierVk(vk))
+    if (vk::isModifier(vk))
         return;
     if (vk == vk::Back) {
         if (!m_recent.empty())
@@ -135,7 +130,7 @@ EmitOp Composer::process(const KeyInput& in)
     if (!m_layout) return none;
 
     // Pure modifier presses never compose.
-    if (isModifierVk(in.vk)) return none;
+    if (vk::isModifier(in.vk)) return none;
 
     // ---- Compose mode ---------------------------------------------------
     // While a compose sequence is active, keys feed the compose buffer. Editing
@@ -195,7 +190,7 @@ EmitOp Composer::process(const KeyInput& in)
         }
         // Check whether Space has an explicit mapping at this modifier level
         // (e.g. AltGr+Space -> U+00A0 No-Break Space, or a custom Designer key).
-        if (!m_layout->resolve(in.vk, in.shift, in.altgr, in.caps)) {
+        if (m_pendingDead.empty() && !m_layout->resolve(in.vk, in.shift, in.altgr, in.caps)) {
             m_recent.clear();          // word boundary
             return none;               // unmapped space passes through
         }

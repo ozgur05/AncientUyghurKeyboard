@@ -9,10 +9,16 @@
 
 namespace {
 
-// Windows 8/10/11 TSF capability category GUIDs (defined explicitly so both
+// TSF capability category GUIDs (defined explicitly so both
 // MSVC Windows SDK and older MinGW headers compile without link errors):
 //   GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT {13A016DF-560B-46CD-947A-4C3AF1E0E35D}
 //   GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT   {25504FB4-7BAB-4BC1-9C69-CF81890F0EF5}
+static const GUID kCatSecureMode = {
+    0x49d2f9ce, 0x1f5e, 0x11d7, { 0xa6, 0xd3, 0x00, 0x06, 0x5b, 0x84, 0x43, 0x5c }
+};
+static const GUID kCatUiElementEnabled = {
+    0x49d2f9cf, 0x1f5e, 0x11d7, { 0xa6, 0xd3, 0x00, 0x06, 0x5b, 0x84, 0x43, 0x5c }
+};
 static const GUID kCatImmersiveSupport = {
     0x13a016df, 0x560b, 0x46cd, { 0x94, 0x7a, 0x4c, 0x3a, 0xf1, 0xe0, 0xe3, 0x5d }
 };
@@ -22,8 +28,8 @@ static const GUID kCatSystraySupport = {
 
 static const GUID* const kTipCategories[] = {
     &GUID_TFCAT_TIP_KEYBOARD,
-    &GUID_TFCAT_TIPCAP_SECUREMODE,
-    &GUID_TFCAT_TIPCAP_UIELEMENTENABLED,
+    &kCatSecureMode,
+    &kCatUiElementEnabled,
     &kCatImmersiveSupport,
     &kCatSystraySupport,
 };

@@ -82,11 +82,11 @@ inline std::wstring RoamingAppDataDir(bool ensureExists = false)
         CoTaskMemFree(raw);
     }
     if (base.empty()) {
-        wchar_t* envBuf = nullptr;
-        size_t envLen = 0;
-        if (_wdupenv_s(&envBuf, &envLen, L"APPDATA") == 0 && envBuf) {
-            base = envBuf;
-            free(envBuf);
+        const DWORD size = GetEnvironmentVariableW(L"APPDATA", nullptr, 0);
+        if (size) {
+            std::wstring value(size, L'\0');
+            const DWORD len = GetEnvironmentVariableW(L"APPDATA", value.data(), size);
+            if (len && len < size) base.assign(value, 0, len);
         }
     }
     if (base.empty())
@@ -123,8 +123,9 @@ inline std::vector<std::wstring> LoadPrivateBundledFonts(HMODULE hMod = nullptr)
     if (!std::filesystem::is_directory(fontsDir, ec))
         return loaded;
 
-    for (const auto& entry : std::filesystem::directory_iterator(fontsDir, ec)) {
-        if (ec) break;
+    for (std::filesystem::directory_iterator it(fontsDir, ec), end; !ec && it != end;
+         it.increment(ec)) {
+        const auto& entry = *it;
         std::error_code fec;
         if (!entry.is_regular_file(fec) || fec) continue;
         std::wstring ext = entry.path().extension().wstring();

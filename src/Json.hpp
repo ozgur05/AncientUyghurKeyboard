@@ -16,6 +16,8 @@
 //   numeric values.
 #pragma once
 
+#include "core/Unicode.hpp"
+#include <limits>
 #include <string>
 #include <vector>
 #include <map>
@@ -60,7 +62,13 @@ public:
 
     bool               asBool(bool d = false)   const { return isBool()   ? m_bool : d; }
     double             asNumber(double d = 0.0) const { return isNumber() ? m_num  : d; }
-    int                asInt(int d = 0)         const { return isNumber() ? static_cast<int>(m_num) : d; }
+    int asInt(int d = 0) const {
+        if (!isNumber() || !std::isfinite(m_num) ||
+            m_num < (std::numeric_limits<int>::min)() ||
+            m_num > (std::numeric_limits<int>::max)())
+            return d;
+        return static_cast<int>(m_num);
+    }
     const std::string& asString()               const { return m_str; }
     const Array&       asArray()                const { return m_arr; }
     const Object&      asObject()               const { return m_obj; }
@@ -101,25 +109,6 @@ public:
 };
 
 namespace detail {
-
-inline void appendUtf8(std::string& s, uint32_t cp)
-{
-    if (cp <= 0x7F) {
-        s += static_cast<char>(cp);
-    } else if (cp <= 0x7FF) {
-        s += static_cast<char>(0xC0 | (cp >> 6));
-        s += static_cast<char>(0x80 | (cp & 0x3F));
-    } else if (cp <= 0xFFFF) {
-        s += static_cast<char>(0xE0 | (cp >> 12));
-        s += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
-        s += static_cast<char>(0x80 | (cp & 0x3F));
-    } else {
-        s += static_cast<char>(0xF0 | (cp >> 18));
-        s += static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
-        s += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
-        s += static_cast<char>(0x80 | (cp & 0x3F));
-    }
-}
 
 class Parser {
 public:
@@ -294,11 +283,18 @@ private:
                         } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
                             fail("unexpected low surrogate");
                         }
-                        appendUtf8(out, cp);
+                        core::unicode::appendUtf8(out, cp);
                         break;
                     }
                     default: fail("invalid escape character");
                 }
+            } else if (static_cast<unsigned char>(c) >= 0x80) {
+                size_t end = m_pos - 1;
+                char32_t cp = 0;
+                if (!core::unicode::readUtf8(m_s, end, cp)) fail("invalid UTF-8 in string");
+                out.append(m_s, m_pos - 1, end - (m_pos - 1));
+                m_col += end - m_pos;
+                m_pos = end;
             } else {
                 out += c;
             }

@@ -3,6 +3,7 @@
 
 #include <sstream>
 #include <iomanip>
+#include <locale>
 #include <vector>
 #include <algorithm>
 
@@ -14,6 +15,7 @@ namespace {
 std::string cpToken(char32_t cp)
 {
     std::ostringstream o;
+    o.imbue(std::locale::classic());
     o << "U+" << std::uppercase << std::hex << std::setw(4) << std::setfill('0')
       << static_cast<uint32_t>(cp);
     return o.str();
@@ -91,6 +93,7 @@ std::string actionJson(const KeyAction& a)
 std::string LayoutSerializer::toJson(const KeyboardLayout& layout)
 {
     std::ostringstream o;
+    o.imbue(std::locale::classic());
     const std::string I1 = "  ", I2 = "    ", I3 = "      ";
 
     o << "{\n";

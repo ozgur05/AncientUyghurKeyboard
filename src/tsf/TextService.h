@@ -72,7 +72,6 @@ private:
     // Shared handler for real + test key-down.
     bool HandleKeyDown(ITfContext* pic, WPARAM wParam, LPARAM lParam, bool apply);
     bool ApplyEdit(ITfContext* pic, const core::EmitOp& op);
-    static bool IsModifierVk(unsigned vk);
 
     LONG              m_cRef;
     ITfThreadMgr*     m_pThreadMgr      = nullptr;
@@ -84,16 +83,9 @@ private:
 
     std::wstring                m_dataRoot;
     std::wstring                m_configPath;
-    std::wstring                m_layoutsDir;
-    std::wstring                m_activeLayoutPath;
-    FILETIME                    m_configWriteTime     = {};
-    FILETIME                    m_layoutsDirWriteTime = {};
-    FILETIME                    m_layoutFileWriteTime = {};
     ULONGLONG                   m_lastReloadCheckTick = 0;
 
     core::KeyboardLayoutManager m_manager;
     core::Composer              m_composer;
-    bool                        m_haveLayout = false;
     bool                        m_eatenVk[256] = {};
-    LPARAM                      m_lastTestBackLParam = 0;
 };

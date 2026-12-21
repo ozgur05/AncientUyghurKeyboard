@@ -7,6 +7,7 @@
 #include <fstream>
 #include <sstream>
 #include <filesystem>
+#include <utility>
 
 HotkeySpec HotkeySpec::Parse(const std::string& raw)
 {
@@ -32,16 +33,18 @@ HotkeySpec HotkeySpec::Parse(const std::string& raw)
         size_t plus = t.find('+', start);
         std::string part = core::ascii::trim(
             plus == std::string::npos ? t.substr(start) : t.substr(start, plus - start));
-        if (!part.empty()) {
-            if (core::ascii::iequals(part, "Ctrl") || core::ascii::iequals(part, "Control")) {
-                spec.ctrl = true;
-            } else if (core::ascii::iequals(part, "Shift")) {
-                spec.shift = true;
-            } else if (core::ascii::iequals(part, "Alt")) {
-                spec.alt = true;
-            } else if (auto vk = core::vk::fromName(part)) {
-                spec.vk = *vk;
-            }
+        if (part.empty()) return HotkeySpec{};
+        if (core::ascii::iequals(part, "Ctrl") || core::ascii::iequals(part, "Control")) {
+            spec.ctrl = true;
+        } else if (core::ascii::iequals(part, "Shift")) {
+            spec.shift = true;
+        } else if (core::ascii::iequals(part, "Alt")) {
+            spec.alt = true;
+        } else if (auto vk = core::vk::fromName(part)) {
+            if (spec.vk || core::vk::isModifier(*vk)) return HotkeySpec{};
+            spec.vk = *vk;
+        } else {
+            return HotkeySpec{};
         }
         if (plus == std::string::npos) break;
         start = plus + 1;
@@ -90,13 +93,20 @@ std::wstring Config::LogPath()    const { return DataRoot() + L"\\app.log"; }
 std::wstring Config::LayoutsDir() const { return DataRoot() + L"\\layouts"; }
 std::wstring Config::LayoutPath() const { return LayoutsDir() + L"\\" + m_layoutName + L".json"; }
 
-void Config::Load()
+void Config::Load(bool readOnly)
 {
-    m_extra.clear();
+    Config defaults;
+    defaults.m_dataRoot = m_dataRoot;
+    *this = std::move(defaults);
+    m_readOnly = readOnly;
 
     std::ifstream in(std::filesystem::path(ConfigPath()), std::ios::binary);
     if (!in.is_open()) {
-        Save(); // write defaults
+        std::error_code ec;
+        if (std::filesystem::exists(std::filesystem::path(ConfigPath()), ec) || ec)
+            m_readOnly = true; // never overwrite existing settings we couldn't read
+        else
+            Save();
         return;
     }
 
@@ -121,7 +131,8 @@ void Config::Load()
         if (key.empty()) continue;
 
         if (key == "enabled") {
-            m_enabled = (val == "1" || core::ascii::iequals(val, "true"));
+            if (val == "1" || core::ascii::iequals(val, "true")) m_enabled = true;
+            if (val == "0" || core::ascii::iequals(val, "false")) m_enabled = false;
         } else if (key == "layout") {
             if (!val.empty())
                 m_layoutName = win::Utf8ToWide(val);
@@ -138,10 +149,12 @@ void Config::Load()
             m_extra[key] = val;
         }
     }
+    if (in.bad()) m_readOnly = true;
 }
 
 void Config::Save() const
 {
+    if (m_readOnly) return;
     std::error_code ec;
     std::filesystem::create_directories(std::filesystem::path(DataRoot()), ec);
 
@@ -168,9 +181,8 @@ void Config::Save() const
         out << "toggle_hotkey=" << m_toggleHotkey.ToString() << "\n";
         for (const auto& [k, v] : m_extra)
             out << k << "=" << v << "\n";
-        out.flush();
+        out.close();
         if (!out.good()) {
-            out.close();
             DeleteFileW(tmp.c_str());
             return;
         }

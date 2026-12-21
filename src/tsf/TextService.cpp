@@ -11,22 +11,13 @@
 namespace fs = std::filesystem;
 
 namespace {
-bool FileWriteTime(const std::wstring& path, FILETIME& out)
-{
-    WIN32_FILE_ATTRIBUTE_DATA fad{};
-    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fad))
-        return false;
-    out = fad.ftLastWriteTime;
-    return true;
-}
-
 bool HasAnyJsonLayout(const std::wstring& dir)
 {
     std::error_code ec;
     if (!fs::is_directory(fs::path(dir), ec))
         return false;
-    for (const auto& entry : fs::directory_iterator(fs::path(dir), ec)) {
-        if (ec) break;
+    for (fs::directory_iterator it(fs::path(dir), ec), end; !ec && it != end; it.increment(ec)) {
+        const auto& entry = *it;
         std::error_code fec;
         if (!entry.is_regular_file(fec) || fec) continue;
         std::wstring ext = entry.path().extension().wstring();
@@ -169,6 +160,7 @@ std::string CTextService::ReadPreferredLayoutId() const
         return "old_uyghur";
 
     std::string line;
+    std::string preferred = "old_uyghur";
     bool first = true;
     while (std::getline(in, line)) {
         if (first) {
@@ -187,10 +179,10 @@ std::string CTextService::ReadPreferredLayoutId() const
         if (core::ascii::trim(s.substr(0, eq)) == "layout") {
             std::string val = core::ascii::trim(s.substr(eq + 1));
             if (!val.empty())
-                return val;
+                preferred = val;
         }
     }
-    return "old_uyghur";
+    return preferred;
 }
 
 std::wstring CTextService::ResolveLayoutsDirectory() const
@@ -215,46 +207,12 @@ void CTextService::LoadOrReloadLayout(bool force)
         return;
     m_lastReloadCheckTick = now;
 
-    const std::wstring resolvedDir = ResolveLayoutsDirectory();
-    FILETIME cfgFt{}, dirFt{}, fileFt{};
-    const bool hasCfg  = FileWriteTime(m_configPath, cfgFt);
-    const bool hasDir  = FileWriteTime(resolvedDir, dirFt);
-    const bool hasFile = !m_activeLayoutPath.empty() && FileWriteTime(m_activeLayoutPath, fileFt);
-
-    const bool dirChanged  = (resolvedDir != m_layoutsDir) ||
-                             (hasDir && CompareFileTime(&dirFt, &m_layoutsDirWriteTime) != 0);
-    const bool cfgChanged  = hasCfg && CompareFileTime(&cfgFt, &m_configWriteTime) != 0;
-    const bool fileChanged = hasFile && CompareFileTime(&fileFt, &m_layoutFileWriteTime) != 0;
-
-    if (!force && !dirChanged && !cfgChanged && !fileChanged)
-        return;
-
-    m_layoutsDir          = resolvedDir;
-    m_configWriteTime     = hasCfg ? cfgFt : FILETIME{};
-    m_layoutsDirWriteTime = hasDir ? dirFt : FILETIME{};
-
-    const std::string preferred = ReadPreferredLayoutId();
-    std::string err;
-    if (!m_haveLayout || dirChanged) {
-        m_haveLayout = m_manager.initialize(win::WideToUtf8(m_layoutsDir), preferred, &err);
-    } else if (cfgChanged && preferred != m_manager.currentId()) {
-        if (!m_manager.switchTo(preferred))
-            m_manager.reloadCurrent();
-    } else if (fileChanged) {
-        m_manager.reloadCurrent();
-    }
-
-    m_activeLayoutPath.clear();
-    m_layoutFileWriteTime = FILETIME{};
-    if (m_haveLayout) {
-        for (const auto& info : m_manager.available()) {
-            if (info.id == m_manager.currentId()) {
-                m_activeLayoutPath = win::Utf8ToWide(info.path);
-                FileWriteTime(m_activeLayoutPath, m_layoutFileWriteTime);
-                break;
-            }
-        }
-    }
+    const auto directory = win::WideToUtf8(ResolveLayoutsDirectory());
+    const auto preferred = ReadPreferredLayoutId();
+    if (force)
+        m_manager.initialize(directory, preferred);
+    else
+        m_manager.refresh(directory, preferred);
 }
 
 bool CTextService::InitThreadMgrEventSink()
@@ -328,22 +286,10 @@ STDMETHODIMP CTextService::OnSetFocus(BOOL fForeground)
     return S_OK;
 }
 
-bool CTextService::IsModifierVk(unsigned vk)
-{
-    switch (vk) {
-        case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT:
-        case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL:
-        case VK_MENU: case VK_LMENU: case VK_RMENU:
-        case VK_LWIN: case VK_RWIN: case VK_CAPITAL:
-            return true;
-        default: return false;
-    }
-}
-
 bool CTextService::ApplyEdit(ITfContext* pic, const core::EmitOp& op)
 {
-    if (!pic || op.empty())
-        return true;
+    if (op.empty()) return true;
+    if (!pic) return false;
 
     CEditSession* session = new (std::nothrow) CEditSession(pic, op);
     if (!session)
@@ -355,24 +301,26 @@ bool CTextService::ApplyEdit(ITfContext* pic, const core::EmitOp& op)
 
     if (SUCCEEDED(hr) && SUCCEEDED(hrSession)) {
         if (session->ContextMismatchDetected())
-            m_composer.resyncWindow(op.rawCommit);
+            m_composer.reset();
     } else if (hr == TF_E_SYNCHRONOUS || hrSession == TF_E_SYNCHRONOUS) {
         // Fallback to async edit session for UWP / Chromium hosts when needed.
         hrSession = E_FAIL;
         hr = pic->RequestEditSession(
             m_clientId, session, TF_ES_ASYNC | TF_ES_READWRITE, &hrSession);
+        // The host can still move the selection or reject this deferred edit.
+        m_composer.reset();
     }
 
     session->Release();
     return SUCCEEDED(hr) && SUCCEEDED(hrSession);
 }
 
-bool CTextService::HandleKeyDown(ITfContext* pic, WPARAM wParam, LPARAM lParam, bool apply)
+bool CTextService::HandleKeyDown(ITfContext* pic, WPARAM wParam, LPARAM, bool apply)
 {
     LoadOrReloadLayout(false);
-    if (!m_haveLayout || !m_composer.layout()) return false;
+    if (!m_composer.layout()) return false;
     const unsigned vk = static_cast<unsigned>(wParam);
-    if (IsModifierVk(vk)) return false;
+    if (core::vk::isModifier(vk)) return false;
 
     auto down = [](int k) { return (GetKeyState(k) & 0x8000) != 0; };
     const bool shift = down(VK_SHIFT);
@@ -394,15 +342,11 @@ bool CTextService::HandleKeyDown(ITfContext* pic, WPARAM wParam, LPARAM lParam, 
         if (m_composer.deadPending() || m_composer.composing())
             return true;
         if (vk == core::vk::Back) {
-            // Guard against hosts invoking OnTestKeyDown multiple times for the
-            // same physical Backspace message.
-            if (lParam != m_lastTestBackLParam) {
-                m_lastTestBackLParam = lParam;
-                m_composer.notifyPassThroughKey(vk);
-            }
+            // TestKeyDown can repeat for one message, and separate presses
+            // often have identical lParams. Dropping the window is idempotent.
+            m_composer.reset();
             return false;
         }
-        m_lastTestBackLParam = 0;
         if (vk == core::vk::Enter || vk == core::vk::Tab) {
             m_composer.notifyPassThroughKey(vk);
             return false;
@@ -413,7 +357,6 @@ bool CTextService::HandleKeyDown(ITfContext* pic, WPARAM wParam, LPARAM lParam, 
         return mapped;
     }
 
-    m_lastTestBackLParam = 0;
     core::KeyInput in;
     in.vk    = vk;
     in.shift = shift;
@@ -422,11 +365,13 @@ bool CTextService::HandleKeyDown(ITfContext* pic, WPARAM wParam, LPARAM lParam, 
 
     core::EmitOp op = m_composer.process(in);
 
-    if (!op.empty())
-        ApplyEdit(pic, op);
+    if (!ApplyEdit(pic, op)) {
+        m_composer.reset();
+        m_eatenVk[vk & 0xFFu] = false;
+        return false;
+    }
 
-    if (op.suppress)
-        m_eatenVk[vk & 0xFFu] = true;
+    m_eatenVk[vk & 0xFFu] = op.suppress;
     return op.suppress;
 }
 

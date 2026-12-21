@@ -8,9 +8,7 @@ namespace core {
 LayoutDocument::LayoutDocument()
 {
     newLayout("new_layout", "New Layout");
-    m_dirty = false;
-    m_undo.clear();
-    m_redo.clear();
+    markSaved();
 }
 
 void LayoutDocument::newLayout(const std::string& id, const std::string& name)
@@ -27,7 +25,7 @@ void LayoutDocument::newLayout(const std::string& id, const std::string& name)
     m_undo.clear();
     m_redo.clear();
     m_clip.reset();
-    m_dirty = true; // a new unsaved layout is dirty
+    m_savedPosition.reset(); // a new unsaved layout is dirty
 }
 
 bool LayoutDocument::loadFromJson(const std::string& json, std::string* error)
@@ -45,7 +43,7 @@ bool LayoutDocument::loadFromJson(const std::string& json, std::string* error)
     m_undo.clear();
     m_redo.clear();
     m_clip.reset();
-    m_dirty = false;
+    markSaved();
     return true;
 }
 
@@ -56,11 +54,15 @@ std::string LayoutDocument::toJson() const
 
 void LayoutDocument::pushUndo()
 {
+    // Editing after Undo discards any saved state on the redo branch.
+    if (m_savedPosition && *m_savedPosition > m_undo.size()) m_savedPosition.reset();
     m_undo.push_back(m_layout);              // snapshot current state
-    if (m_undo.size() > kMaxHistory)
+    if (m_undo.size() > kMaxHistory) {
         m_undo.erase(m_undo.begin());
+        if (m_savedPosition == 0) m_savedPosition.reset();
+        else if (m_savedPosition) --*m_savedPosition;
+    }
     m_redo.clear();                          // a new edit invalidates redo
-    m_dirty = true;
 }
 
 bool LayoutDocument::undo()
@@ -69,7 +71,6 @@ bool LayoutDocument::undo()
     m_redo.push_back(m_layout);
     m_layout = std::move(m_undo.back());
     m_undo.pop_back();
-    m_dirty = true;
     return true;
 }
 
@@ -79,28 +80,17 @@ bool LayoutDocument::redo()
     m_undo.push_back(m_layout);
     m_layout = std::move(m_redo.back());
     m_redo.pop_back();
-    m_dirty = true;
     return true;
 }
 
 void LayoutDocument::setKeyAction(unsigned vk, Level level, const KeyAction& action)
 {
-    pushUndo();
+    if (level >= Level::Count) return;
     KeyDef def;
     if (const KeyDef* existing = m_layout.key(vk))
         def = *existing;
     def.levels[static_cast<size_t>(level)] = action;
-    // Recompute the cased convenience flag: letters are Caps-Lock sensitive.
-    def.cased = vk::isLetter(vk);
-    for (auto& lvl : def.levels)
-        lvl.cased = (def.cased && lvl.kind == ActionKind::Emit);
-
-    // If every level is now None, drop the key entirely.
-    bool anyMapped = false;
-    for (const auto& lvl : def.levels)
-        if (lvl.kind != ActionKind::None) { anyMapped = true; break; }
-    if (anyMapped) m_layout.setKey(vk, def);
-    else           m_layout.removeKey(vk);
+    setKeyDef(vk, def);
 }
 
 void LayoutDocument::setKeyDef(unsigned vk, const KeyDef& inputDef)
@@ -171,6 +161,7 @@ void LayoutDocument::removeDeadKey(const std::string& id)
 
 void LayoutDocument::setComposeSequences(const std::vector<ComposeSequence>& seqs)
 {
+    if (&seqs == &m_layout.composeSequences()) return;
     pushUndo();
     m_layout.clearCompose();
     for (const auto& s : seqs) m_layout.addCompose(s);
@@ -178,6 +169,7 @@ void LayoutDocument::setComposeSequences(const std::vector<ComposeSequence>& seq
 
 void LayoutDocument::setLigatures(const std::vector<Ligature>& ligs)
 {
+    if (&ligs == &m_layout.ligatures()) return;
     pushUndo();
     m_layout.clearLigatures();
     for (const auto& l : ligs) m_layout.addLigature(l);

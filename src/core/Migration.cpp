@@ -27,8 +27,7 @@ ConfigMap Migration::migrateConfig(const ConfigMap& existing,
     for (const auto& [oldKey, newKey] : kRenames) {
         auto it = out.find(oldKey);
         if (it != out.end()) {
-            if (out.find(newKey) == out.end())
-                out[newKey] = it->second;
+            out.try_emplace(newKey, it->second);
             out.erase(it);
         }
     }

@@ -21,6 +21,9 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # Honored via policy CMP0091 (NEW since CMake 3.15).
 if(MSVC)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+elseif(MINGW)
+    # Keep the EXEs and in-process TSF server independent of MinGW runtime DLLs.
+    add_link_options(-static)
 endif()
 
 option(AUK_BUILD_TESTS "Build unit tests" ON)
@@ -157,12 +160,6 @@ if(WIN32)
         target_link_options(AncientUyghurDesigner PRIVATE -municode)
     endif()
 
-    add_custom_command(TARGET AncientUyghurDesigner POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "$<TARGET_FILE:AncientUyghurDesigner>"
-                "$<TARGET_FILE_DIR:AncientUyghurKeyboard>/AncientUyghurDesigner.exe"
-        COMMENT "Placing designer beside the keyboard app")
-
     # ----- TSF text service (COM in-proc server DLL, second input backend) -----
     add_library(AncientUyghurTsf SHARED
         src/tsf/Guids.cpp
@@ -178,9 +175,8 @@ if(WIN32)
     target_link_libraries(AncientUyghurTsf PRIVATE
         auk_core ole32 oleaut32 advapi32 shell32 user32 uuid)
     auk_buildinfo(AncientUyghurTsf)
-    if(MSVC)
-        target_compile_options(AncientUyghurTsf PRIVATE /W4 /permissive- /utf-8)
-    endif()
+    set_target_properties(AncientUyghurTsf PROPERTIES PREFIX "")
+    auk_warnings(AncientUyghurTsf)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -212,6 +208,16 @@ if(AUK_BUILD_TESTS)
     auk_warnings(auk_tests)
     auk_buildinfo(auk_tests)
     add_test(NAME unit COMMAND auk_tests WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+    if(WIN32)
+        add_executable(auk_windows_tests tests/test_main.cpp
+            tests/windows/test_files.cpp tests/windows/test_tsf.cpp
+            src/Config.cpp src/AutoMigration.cpp src/Logger.cpp src/tsf/Guids.cpp)
+        add_dependencies(auk_windows_tests AncientUyghurTsf)
+        target_include_directories(auk_windows_tests PRIVATE tests)
+        target_link_libraries(auk_windows_tests PRIVATE auk_core shell32 ole32 uuid)
+        auk_warnings(auk_windows_tests)
+        add_test(NAME windows COMMAND auk_windows_tests)
+    endif()
 endif()
 
 # ---------------------------------------------------------------------------

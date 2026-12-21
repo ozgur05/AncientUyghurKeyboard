@@ -34,8 +34,8 @@ public:
 
     // ---- Access ----
     const KeyboardLayout& layout() const { return m_layout; }
-    bool  dirty() const { return m_dirty; }
-    void  markSaved() { m_dirty = false; }
+    bool dirty() const { return m_savedPosition != m_undo.size(); }
+    void markSaved() { m_savedPosition = m_undo.size(); }
 
     // ---- Undo / redo ----
     bool canUndo() const { return !m_undo.empty(); }
@@ -74,7 +74,7 @@ private:
     void pushUndo();          // snapshot before a mutation
 
     KeyboardLayout               m_layout;
-    bool                         m_dirty = false;
+    std::optional<size_t>        m_savedPosition;
     std::vector<KeyboardLayout>  m_undo;
     std::vector<KeyboardLayout>  m_redo;
     std::optional<KeyDef>        m_clip;   // copied key mappings

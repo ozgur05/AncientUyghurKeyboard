@@ -161,3 +161,122 @@ TEST(Hardening_CorruptConfigTolerated)
     CHECK_EQ(mgr.currentId(), std::string("good"));
     fs::remove_all(dir, ec);
 }
+
+TEST(Unicode_InvalidPrefixKeepsFollowingText)
+{
+    CHECK(unicode::utf8ToUtf32("\xF0\x9F" "A") == U"\uFFFDA");
+    CHECK(unicode::utf8ToUtf32("\xE1" "z") == U"\uFFFDz");
+    CHECK(unicode::utf8ToUtf32("\xF0\x90\x80") == U"\uFFFD");
+}
+
+TEST(Parser_RejectsMalformedUtf8AndAmbiguousMappings)
+{
+    const std::string prefix = R"({"keys":{"A":")";
+    CHECK_FALSE(LayoutParser::parseString(prefix + "\xED\xA0\x80" + R"("}})").ok());
+    CHECK(LayoutParser::parseString(prefix + "\xEF\xBF\xBD" + R"("}})").ok());
+    for (const char* bad : {
+             R"({"keys":{"A":"a"},"meta":[]})",
+             R"({"keys":{"A":"a"},"meta":{"version":"newer"}})",
+             R"({"keys":{"A":"a"},"meta":{"version":1.2}})",
+             R"({"keys":{"A":"a"},"meta":{"version":1e99}})",
+             R"({"keys":{"A":null}})",
+             R"({"keys":{"A":{"base":null}}})",
+             R"({"keys":{"A":{"emit":"x","dead":"d"}}})",
+             R"({"keys":{"A":{"base":"a","compose":true}}})",
+             R"({"keys":{"A":"U+1 234"}})",
+             R"({"keys":{"A":"a"},"dead_keys":{"d":42}})",
+             R"({"keys":{"A":"a"},"dead_keys":{"d":{"compose":{"A":"a","U+0041":"X"}}}})"})
+        CHECK_FALSE(LayoutParser::parseString(bad).ok());
+}
+
+TEST(Json_AsIntHandlesUnrepresentableNumbers)
+{
+    CHECK_EQ(json::parse("1e99").asInt(42), 42);
+    CHECK_EQ(json::parse("-1e90").asInt(43), 43);
+    CHECK_EQ(json::parse("12.75").asInt(), 12);
+}
+
+TEST(Composer_DeadKeyDigitAndUnmappedAltGrSpace)
+{
+    auto r = LayoutParser::parseString(R"({
+        "keys":{"A":{"dead":"d"},"1":"1"},
+        "dead_keys":{"d":{"standalone":"~","compose":{"1":"!"}}}
+    })");
+    CHECK(r.ok());
+    if (!r.ok()) return;
+    Composer c;
+    c.setLayout(&*r.layout);
+    c.process({vk::KeyA});
+    CHECK(c.process({vk::Key1}).insert == U"!");
+    c.process({vk::KeyA});
+    c.process({0xA0});
+    CHECK(c.deadPending());
+    auto space = c.process({vk::Space, false, true});
+    CHECK_FALSE(space.suppress);
+    CHECK(space.insert == U"~");
+    CHECK_FALSE(c.deadPending());
+}
+
+TEST(Registry_DoesNotExposeMultilineConfigValuesAsIds)
+{
+    auto dir = fs::temp_directory_path() / "auk_ids_control";
+    fs::create_directories(dir);
+    std::ofstream(dir / "safe.json") << R"({"meta":{"id":"bad\nenabled=0"},"keys":{"A":"a"}})";
+    KeyboardLayoutManager mgr;
+    CHECK(mgr.initialize(dir.string(), "safe"));
+    CHECK_EQ(mgr.currentId(), std::string("safe"));
+    fs::remove(dir / "safe.json");
+    fs::remove(dir);
+}
+
+TEST(Composer_IndexHandlesLongSequencesCopiesAndClear)
+{
+    KeyboardLayout layout;
+    std::u32string sequence(12000, U'x');
+    layout.addCompose({sequence, U"first"});
+    layout.addCompose({sequence, U"last"});
+    layout.addCompose({sequence + U"y", U"longer"});
+    KeyboardLayout copy = layout;
+    layout.clearCompose();
+    std::u32string out;
+    CHECK(layout.composeLookup(sequence, out) == ComposeMatch::None);
+    CHECK(copy.composeLookup(sequence, out) == ComposeMatch::Exact);
+    CHECK(out == U"last");
+    CHECK(copy.composeLookup(sequence + U"y", out) == ComposeMatch::Exact);
+    CHECK(out == U"longer");
+    sequence.pop_back();
+    CHECK(copy.composeLookup(sequence, out) == ComposeMatch::Prefix);
+    CHECK(copy.composeLookup(sequence + U"z", out) == ComposeMatch::None);
+}
+
+TEST(Validator_EmptyComposeOutputStillBlocksLongerSequences)
+{
+    KeyboardLayout layout;
+    KeyDef def{};
+    def.levels[0].kind = ActionKind::Emit;
+    def.levels[0].output = U"a";
+    layout.setKey(vk::KeyA, def);
+    layout.addCompose({U"a", U""});
+    layout.addCompose({U"ab", U"b"});
+    const auto report = LayoutValidator::validate(layout);
+    CHECK(report.ok());
+    CHECK_EQ(report.warnings.size(), size_t(2));
+    layout.addCompose({std::u32string{0xD800}, U""});
+    CHECK_FALSE(LayoutValidator::validate(layout).ok());
+}
+
+TEST(Validator_ReportsEachLigatureCycleOnce)
+{
+    auto r = LayoutParser::parseString(R"({"keys":{"A":"a"}})");
+    CHECK(r.ok());
+    if (!r.ok()) return;
+    r.layout->addLigature({U"ab", U"c"});
+    r.layout->addLigature({U"c", U"ab"});
+    r.layout->addLigature({U"c", U"ab"});
+    r.layout->addLigature({U"d", U"d"});
+    auto report = LayoutValidator::validate(*r.layout);
+    CHECK(report.ok());
+    CHECK_EQ(report.warnings.size(), size_t(1));
+    if (!report.warnings.empty())
+        CHECK(report.warnings[0].find("cycle") != std::string::npos);
+}

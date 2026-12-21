@@ -16,7 +16,7 @@ A tiny, **100% offline** Windows tray application that lets you type in the
 - Bundled **Qocho Old Uyghur Regular v1.002** (109 glyphs, calibrated `145 u`
   word spacing, full OpenType joining + GPOS mark anchors) and corrected **Noto Serif Old Uyghur**
 - Bundled canonical **normalization** (combining-mark ordering + composition)
-- Portable core with a **125-test suite** (runs in CI with MSVC `/W4 /WX` and
+- Portable core with an automated test suite (runs in CI with MSVC `/W4 /WX` and
   GCC ASan/UBSan on every push)
 - Branded **graphical Layout Designer** (renders Old Uyghur out of the box with
   no system font install required) and a native **TSF IME** backend
@@ -107,7 +107,7 @@ unit-tested on any platform; a thin Windows layer does the hooking and I/O.
 Application ─owns─▶ KeyboardLayoutManager ─owns─▶ LayoutRegistry ─▶ Parser + Validator
      │                        │  (active KeyboardLayout*, change callback)
      ├─ SetLayout ────────────┘────────────────▶ KeyboardEngine ─owns─▶ Composer
-     └─ hot reload / tray menu ▶ switchTo(id) / reloadCurrent()
+     └─ hot reload / tray menu ▶ switchTo(id) / refresh()
 ```
 
 Switch layouts at runtime from the tray (right-click ▶ **Layout**). Add a
@@ -123,11 +123,10 @@ Switch layouts at runtime from the tray (right-click ▶ **Layout**). Add a
 
 ## Performance, reliability & security
 
-**Performance.** The keystroke path is allocation-light and constant-time:
+**Performance**
 
-- **Compose matching is O(1)** — sequences are indexed into hash maps
-  (exact + proper-prefix sets) at load, so lookup cost is independent of table
-  size (validated against a 5,000-entry table in the benchmark).
+- Compose sequences share a prefix tree. Lookup time scales with the length of
+  the input buffer. Index space grows linearly with the total sequence length.
 - UTF-16 generation and the composer's reconciliation buffer **`reserve()`**
   up front to avoid reallocation churn.
 - VK→codepoint lookup is an `unordered_map` (O(1)); layouts are parsed once and
@@ -136,7 +135,7 @@ Switch layouts at runtime from the tray (right-click ▶ **Layout**). Add a
 - A **benchmark** target (`auk_bench`) times UTF-16 conversion, compose lookup,
   and layout parsing — build with `-DAUK_BUILD_BENCH=ON` (default) and run it.
 
-**Reliability.** Corrupt input never brings the app down:
+**Reliability**
 
 - A malformed layout file is reported and **skipped**; the manager falls back to
   the first valid layout, or to pass-through typing if none load.
@@ -146,7 +145,7 @@ Switch layouts at runtime from the tray (right-click ▶ **Layout**). Add a
   single-instance mutex and tray menus can't leak; the registry scan is fully
   exception-safe.
 
-**Security / input validation.** Everything crossing a trust boundary is checked:
+**Security and input validation**
 
 - All JSON is validated; codepoints must be **valid Unicode scalar values** —
   out-of-range values and **lone surrogates** are rejected by both the parser
@@ -169,10 +168,11 @@ latency investigation.
 - Visual Studio 2022 (MSVC toolset) or Build Tools — **or** MinGW-w64 (GCC 13+)
 - CMake ≥ 3.20
 
-The app links `user32 gdi32 shell32 advapi32 ole32 uuid`. The C++20 sources
-build cleanly under both **MSVC** (`/W4 /WX`) and **GCC 14** (`-std=c++20 -Wall
--Wextra -Werror`, warning-free + ASan/UBSan); the 124-test suite passes on
-both. The single source of truth for the version is the top-level **`VERSION`**
+Set `-DAUK_WERROR=ON` to treat compiler warnings as errors. On Windows,
+CTest also checks settings, layout upgrades and the TSF DLL's COM lifetime.
+These tests do not register the IME.
+
+The single source of truth for the version is the top-level **`VERSION`**
 file (read by CMake, `AppVersion.hpp`, the installer, and CI).
 
 ### Commands
@@ -233,15 +233,13 @@ Two ways to run it — both 100% offline, no Python/.NET/Java or runtime.
 
 ### Installer (recommended)
 
-Run **`AncientUyghurKeyboard_Setup.exe`**. It installs into Program Files,
-creates a Start-Menu shortcut (Desktop and run-at-sign-in shortcuts are
-optional), and registers an uninstaller. It supports **per-user** (no admin) or
-**per-machine** (elevated) installation, detects a previous version, and
-upgrades in place.
+Run **`AncientUyghurKeyboard_Setup.exe`**. Choose a per-user installation
+without admin rights or an elevated installation for all users. Setup detects
+previous versions and upgrades them in place. You can add a Desktop shortcut
+and enable **Run at Sign-in**. The tray menu controls the same sign-in setting.
 
-Your configuration and keyboard layouts live in
-`%APPDATA%\AncientUyghurKeyboard` and are **never** modified by install,
-upgrade, or uninstall — settings and custom layouts always survive.
+The installed app keeps settings and layouts under
+`%APPDATA%\AncientUyghurKeyboard`. Uninstalling the app leaves these files in place.
 
 ### Portable version
 
@@ -253,11 +251,17 @@ to per-user mode.
 
 ### Upgrading
 
-Run a newer installer (or replace the portable folder). On first launch after an
-upgrade the app detects the version change, migrates `config.ini` to the current
-schema (preserving every value, including keys it doesn't recognise), seeds any
-new bundled layouts **without** overwriting your edits, recreates missing
-folders, and shows a tray notification. Downgrades are detected and left alone.
+Run the newer installer. On launch, the installed app updates the settings
+format when needed and copies missing bundled layouts into your layouts folder.
+If a bundled file has a higher `meta.version` than a valid user file with the
+same name, the app backs up the user file as `.json.bak` before replacing it.
+It skips unreadable or invalid user layouts and stops the replacement if the
+backup fails. To keep a custom variant, give it a separate filename and ID.
+
+For a portable upgrade, extract to a new folder and copy your settings and
+custom layouts across. Extracting over an existing copy can overwrite its
+layouts. When an older app detects a newer installation, it leaves the version
+marker and settings file unchanged.
 
 ### Uninstalling
 
@@ -287,10 +291,16 @@ AncientUyghurKeyboard_Setup.exe /VERYSILENT /CURRENTUSER
 
 ## Adding / editing layouts
 
-Layouts are JSON files in the `layouts\` folder next to the EXE. Editing and
-saving the active layout **hot-reloads it live** (the app polls the file and
-shows a tray notification on success/failure). Codepoints may be written as
-`"U+XXXX"`, `"0xXXXX"`, a decimal number, or literal text.
+Choose **Open Layouts Folder** in the tray menu to find the active JSON files.
+The installed app uses `%APPDATA%\AncientUyghurKeyboard\layouts`. A portable
+copy uses the `layouts` folder beside the executable. Both input backends check
+for changes to filenames, file sizes and modification times. If a save is
+incomplete, the previous layout stays active. Select a layout again in the tray
+to force a reload if your editor preserves both file size and timestamp.
+
+Use `"U+XXXX"`, `"0xXXXX"`, a decimal number or literal text for key output.
+In a dead key's compose table, `"1"` matches the digit. Use `"U+0001"` for
+the control character.
 
 ```jsonc
 {
@@ -321,7 +331,9 @@ shows a tray notification on success/failure). Codepoints may be written as
 }
 ```
 
-**Metadata** (`meta`): `id`, `name`, `language`, `description`, `author`, `version`.
+The `meta` object supports `id`, `name`, `language`, `description`, `author` and
+`version`. The version must be an integer from 0 to 1,000,000.
+
 **Per key** (`keys`): the four modifier levels `base`, `shift`, `altgr`,
 `shift_altgr`; each level is an output (literal string, `"U+XXXX"`/`"0xXXXX"`
 codepoint token, or an array of codepoints) **or** an action object
@@ -334,9 +346,8 @@ rejected); duplicate glyphs, unknown key names, and ambiguous compose sequences
 are **warnings** (logged, layout still loads). Invalid layouts appear greyed-out
 in the tray menu.
 
-Set the startup layout in `config.ini` via `layout=<id>` (loads
-`layouts/<id>.json`); it is loaded automatically at startup, and switching from
-the tray persists the choice. Two layouts ship by default:
+Set `layout=<id>` in `config.ini` or select a layout in the tray menu. The ID
+comes from `meta.id` or the filename stem. The two bundled layouts are
 `old_uyghur.json` (phonetic) and `old_uyghur_qwerty.json` (positional).
 
 ---

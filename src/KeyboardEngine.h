@@ -53,7 +53,7 @@ private:
 
     bool HandleKeyDown(const KBDLLHOOKSTRUCT& info);
     bool HandleKeyUp(const KBDLLHOOKSTRUCT& info);
-    void SendEdits(const core::EmitOp& op, const KBDLLHOOKSTRUCT* trailingKey = nullptr);
+    bool SendEdits(const core::EmitOp& op, const KBDLLHOOKSTRUCT* trailingKey = nullptr);
 
     static KeyboardEngine* s_instance;
 
@@ -76,6 +76,7 @@ private:
 
     // Tracks keys whose WM_KEYDOWN was swallowed so matching WM_KEYUP is also swallowed.
     bool m_suppressedVk[256] = {};
+    bool m_toggleHeld = false;
 
     // Last observed foreground & focus HWNDs so caret/window switches reset m_composer.
     HWND m_lastForeground = nullptr;

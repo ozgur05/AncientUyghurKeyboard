@@ -6,6 +6,16 @@
 #pragma once
 
 #include <windows.h>
+#include <string>
+
+inline std::wstring ControlText(HWND control)
+{
+    const int length = GetWindowTextLengthW(control);
+    std::wstring value(static_cast<size_t>(length) + 1, L'\0');
+    const int copied = GetWindowTextW(control, value.data(), length + 1);
+    value.resize(static_cast<size_t>(copied));
+    return value;
+}
 
 inline void CenterModalOverOwner(HWND owner, HWND dlg)
 {

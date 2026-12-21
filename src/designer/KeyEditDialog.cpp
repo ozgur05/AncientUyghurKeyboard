@@ -127,8 +127,7 @@ bool applyResult(HWND dlg, EditState* st)
     def.cased = core::vk::isLetter(st->vk);
     for (int i = 0; i < kLevels; ++i) {
         int type = static_cast<int>(SendMessageW(st->combo[i], CB_GETCURSEL, 0, 0));
-        wchar_t buf[512] = {0};
-        GetWindowTextW(st->edit[i], buf, 511);
+        const auto buf = ControlText(st->edit[i]);
         KeyAction a;
         switch (type) {
             case 1: {
@@ -185,9 +184,7 @@ LRESULT CALLBACK EditProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 }
                 if (field == 2 && HIWORD(wp) == BN_CLICKED) { // Pick...
                     if (auto cp = PickUnicode(hwnd, st->hInst)) {
-                        wchar_t buf[512] = {0};
-                        GetWindowTextW(st->edit[level], buf, 511);
-                        std::wstring cur = buf;
+                        std::wstring cur = ControlText(st->edit[level]);
                         if (!cur.empty() && cur.back() != L' ') cur += L' ';
                         cur += cpToken(*cp);
                         SetWindowTextW(st->edit[level], cur.c_str());

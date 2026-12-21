@@ -31,8 +31,6 @@ private:
     // Layout management.
     bool InitLayouts();                       // scan + activate + wire engine
     void SwitchLayout(const std::string& id); // runtime switch
-    void UpdateWatchState();                   // track active file + layouts dir
-    bool RescanLayoutsIfDirChanged(bool force = false);
     void CheckLayoutReload();                  // poll dir & active file; reload on change
 
     // Tray & icon helpers.
@@ -75,9 +73,4 @@ private:
 
     // Menu id -> layout id, rebuilt each time the context menu is shown.
     std::vector<std::string> m_menuLayoutIds;
-
-    // Hot-reload watch of the active layout file and layouts directory.
-    std::wstring m_watchPath;
-    FILETIME     m_watchWriteTime      = {};
-    FILETIME     m_layoutsDirWriteTime = {};
 };

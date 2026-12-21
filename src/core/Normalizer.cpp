@@ -4,6 +4,7 @@
 #include <map>
 #include <utility>
 #include <algorithm>
+#include <cstddef>
 
 namespace core::normalizer {
 
@@ -53,11 +54,13 @@ std::u32string canonicalOrder(const std::u32string& s)
         // Find the extent of this combining-mark run.
         size_t j = i;
         while (j < n && combiningClass(out[j]) != 0) ++j;
-        // Stable bubble sort by combining class (stability preserves same-class order).
-        for (size_t a = i; a < j; ++a)
-            for (size_t b = i; b + 1 < j - (a - i); ++b)
-                if (combiningClass(out[b]) > combiningClass(out[b + 1]))
-                    std::swap(out[b], out[b + 1]);
+        if (j - i > 1) {
+            std::stable_sort(out.begin() + static_cast<std::ptrdiff_t>(i),
+                             out.begin() + static_cast<std::ptrdiff_t>(j),
+                             [](char32_t a, char32_t b) {
+                                 return combiningClass(a) < combiningClass(b);
+                             });
+        }
         i = j;
     }
     return out;

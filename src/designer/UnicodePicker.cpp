@@ -100,9 +100,7 @@ LRESULT CALLBACK PickerProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         case WM_COMMAND: {
             const int id = LOWORD(wp);
             if (id == ID_SEARCH && HIWORD(wp) == EN_CHANGE && st) {
-                wchar_t buf[128] = {0};
-                GetWindowTextW(st->hSearch, buf, 127);
-                populate(st, buf);
+                populate(st, ControlText(st->hSearch));
                 updatePreview(st);
                 return 0;
             }
@@ -167,7 +165,8 @@ std::optional<char32_t> PickUnicode(HWND owner, HINSTANCE hInst)
     st.hSearch  = mk(L"EDIT", L"", WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL, 12, 32, 336, 24, ID_SEARCH);
     st.hList    = mk(L"LISTBOX", L"", WS_BORDER | WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY, 12, 64, 336, 276, ID_LIST);
     mk(L"STATIC", L"Preview:", 0, 360, 64, 120, 18, -1);
-    st.hPreview = mk(L"STATIC", L"", SS_CENTER | SS_CENTERIMAGE | WS_BORDER, 360, 84, 120, 100, ID_PREVIEW);
+    st.hPreview = mk(L"STATIC", L"", SS_CENTER | SS_CENTERIMAGE | SS_NOPREFIX | WS_BORDER,
+                     360, 84, 120, 100, ID_PREVIEW);
     mk(L"BUTTON", L"Insert", BS_DEFPUSHBUTTON | WS_TABSTOP, 360, 266, 120, 30, ID_OK);
     mk(L"BUTTON", L"Cancel", WS_TABSTOP, 360, 304, 120, 30, ID_CANCEL);
 

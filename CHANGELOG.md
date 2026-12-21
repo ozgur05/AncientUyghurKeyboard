@@ -4,6 +4,28 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+- Keep the last working layout during incomplete saves. Recover after repairs,
+  renames and deletions, and keep copied layouts from taking the original ID.
+- Require a successful backup before replacing an existing layout. Preserve
+  invalid user layouts during upgrades and settings during downgrades.
+- Prevent repeated shortcut toggles and stale composition after failed edits.
+  Verify previous text before replacing it in a TSF edit session.
+- Respect the live selection, paste and undo in Designer preview. Preserve long
+  mappings and track the saved document through undo and redo.
+- Reject malformed UTF-8, invalid numeric values and conflicting key actions.
+  Preserve literal digit triggers and valid text following a decoding error.
+- Store shared compose prefixes once to avoid quadratic memory use.
+- Use one sign-in setting for setup and the tray menu. Limit uninstall cleanup
+  to the startup entry and TSF registration for the installed copy.
+- Fix MinGW-w64 linking, Windows DLL naming and runtime dependencies.
+
+### Added
+- Regression tests for layout changes, Unicode, composition and undo history,
+  plus Windows tests for upgrades, configuration and COM object lifetimes.
+
 ## [1.2.1] — 2026-12-16
 
 ### Changed

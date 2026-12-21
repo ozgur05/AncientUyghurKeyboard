@@ -10,7 +10,6 @@
 #include <vector>
 #include <map>
 #include <unordered_map>
-#include <unordered_set>
 #include <optional>
 
 namespace core {
@@ -117,7 +116,7 @@ public:
     const std::map<std::string, DeadKey>& deadKeys() const { return m_deadKeys; }
 
     // --- Ligatures (kept sorted longest-first for greedy matching) ---
-    void addLigature(const Ligature& lig) { m_ligatures.push_back(lig); sortLigatures(); }
+    void addLigature(const Ligature& lig);
     void clearLigatures() { m_ligatures.clear(); }
     const std::vector<Ligature>& ligatures() const { return m_ligatures; }
 
@@ -127,9 +126,7 @@ public:
     void addCompose(const ComposeSequence& c);
     void clearCompose() {
         m_compose.clear();
-        m_composeExact.clear();
-        m_composePrefix.clear();
-        m_composeMaxLen = 0;
+        m_composeIndex.clear();
     }
     const std::vector<ComposeSequence>& composeSequences() const { return m_compose; }
 
@@ -144,8 +141,6 @@ public:
     std::optional<Ligature> matchLigature(const std::u32string& recent) const;
 
 private:
-    void sortLigatures();
-
     LayoutMeta                             m_meta;
     CapsMode                               m_capsMode  = CapsMode::Ignore;
     bool                                   m_normalize = true;
@@ -154,10 +149,12 @@ private:
     std::vector<Ligature>                  m_ligatures;
     std::vector<ComposeSequence>           m_compose;
 
-    // Indexes for O(1) compose matching (built by addCompose).
-    std::unordered_map<std::u32string, std::u32string> m_composeExact;   // full seq -> output
-    std::unordered_set<std::u32string>                 m_composePrefix;  // all proper prefixes
-    size_t                                             m_composeMaxLen = 0;
+    // Prefix tree. Indices stay valid across vector growth and document copies.
+    struct ComposeNode {
+        std::unordered_map<char32_t, size_t> children;
+        std::optional<size_t> sequence;
+    };
+    std::vector<ComposeNode> m_composeIndex;
 };
 
 } // namespace core

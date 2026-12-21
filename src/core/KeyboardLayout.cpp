@@ -62,46 +62,49 @@ std::optional<Ligature> KeyboardLayout::matchLigature(const std::u32string& rece
     return std::nullopt;
 }
 
+void KeyboardLayout::addLigature(const Ligature& lig)
+{
+    // Maintain longest-first ordering and preserve input order for ties.
+    const auto pos = std::upper_bound(m_ligatures.begin(), m_ligatures.end(), lig.sequence.size(),
+                                      [](size_t length, const Ligature& candidate) {
+                                          return length > candidate.sequence.size();
+                                      });
+    m_ligatures.insert(pos, lig);
+}
+
 void KeyboardLayout::addCompose(const ComposeSequence& c)
 {
     m_compose.push_back(c);
-    if (c.keys.empty())
-        return;
-    m_composeExact[c.keys] = c.output;              // last definition wins
-    for (size_t i = 1; i < c.keys.size(); ++i)      // every proper prefix
-        m_composePrefix.insert(c.keys.substr(0, i));
-    if (c.keys.size() > m_composeMaxLen)
-        m_composeMaxLen = c.keys.size();
+    if (m_compose.back().keys.empty()) return;
+
+    // Store each shared prefix once. Copying whole prefix strings here would
+    // take quadratic memory for a single long user-defined compose sequence.
+    if (m_composeIndex.empty()) m_composeIndex.emplace_back();
+    size_t node = 0;
+    for (char32_t cp : m_compose.back().keys) {
+        const auto [it, added] = m_composeIndex[node].children.emplace(cp, m_composeIndex.size());
+        node = it->second;
+        if (added) m_composeIndex.emplace_back();
+    }
+    m_composeIndex[node].sequence = m_compose.size() - 1; // last definition wins
 }
 
 ComposeMatch KeyboardLayout::composeLookup(const std::u32string& buffer,
                                            std::u32string& out) const
 {
-    if (buffer.empty())
-        return m_compose.empty() ? ComposeMatch::None : ComposeMatch::Prefix;
-
-    // Early-out: nothing can match a buffer longer than the longest sequence.
-    if (buffer.size() > m_composeMaxLen)
-        return ComposeMatch::None;
-
-    // Exact match wins (greedy shortest), then proper-prefix. Both are O(1)
-    // hash probes, so lookup cost is independent of the table size.
-    auto it = m_composeExact.find(buffer);
-    if (it != m_composeExact.end()) {
-        out = it->second;
+    if (m_composeIndex.empty()) return ComposeMatch::None;
+    size_t node = 0;
+    for (char32_t cp : buffer) {
+        const auto& children = m_composeIndex[node].children;
+        const auto it = children.find(cp);
+        if (it == children.end()) return ComposeMatch::None;
+        node = it->second;
+    }
+    if (auto index = m_composeIndex[node].sequence) {
+        out = m_compose[*index].output;
         return ComposeMatch::Exact;
     }
-    if (m_composePrefix.find(buffer) != m_composePrefix.end())
-        return ComposeMatch::Prefix;
-    return ComposeMatch::None;
-}
-
-void KeyboardLayout::sortLigatures()
-{
-    std::sort(m_ligatures.begin(), m_ligatures.end(),
-              [](const Ligature& a, const Ligature& b) {
-                  return a.sequence.size() > b.sequence.size();
-              });
+    return ComposeMatch::Prefix;
 }
 
 } // namespace core

@@ -44,7 +44,7 @@ Key methods:
 - `void addDeadKey(const DeadKey&)` / `removeDeadKey(id)` / `deadKey(id)`.
 - `void addLigature(const Ligature&)` / `clearLigatures()` / `ligatures()`.
 - `void addCompose(const ComposeSequence&)` / `clearCompose()` /
-  `composeSequences()` — `addCompose` builds hash indexes so `composeLookup` is
+  `composeSequences()` — `addCompose` builds a prefix tree so `composeLookup` is
   **O(buffer length)**, independent of table size.
 - `const KeyAction* resolve(unsigned vk, bool shift, bool altGr, bool caps) const`
   — the effective action for a key, honoring Caps-Lock policy and level fallback
@@ -105,6 +105,9 @@ Discovery of layout files in a directory (`std::filesystem`).
 
 - `size_t scan(const std::string& dir)` — populate the list; returns count.
   Exception-safe.
+- `bool refresh(const std::string& dir, bool force = false)` — replace the
+  registry snapshot if files changed or a rescan was requested. Returns true
+  when the snapshot was replaced.
 - `const std::vector<LayoutInfo>& layouts() const` — `{id, name, path, valid}`.
 - `const LayoutInfo* find(const std::string& id) const`.
 - `LoadOutcome load(const std::string& id) const` — parse + validate a layout.
@@ -117,7 +120,12 @@ Owns the active layout and switches it at runtime.
 
 - `bool initialize(const std::string& dir, const std::string& preferredId, std::string* err = nullptr)`
 - `bool switchTo(const std::string& id)` / `bool reloadCurrent()`
-- `const KeyboardLayout* current() const` — stable pointer for the active layout.
+- `Refresh refresh(const std::string& dir, const std::string& preferredId)`
+  returns `Unchanged`, `Activated`, `Failed` or `Cleared`. A failed edit keeps
+  the previous layout. Removing the active file selects a valid fallback or
+  clears the layout when none is available.
+- `const KeyboardLayout* current() const` — valid until the next layout change.
+- `currentId()` and `currentPath()` identify the active layout and its source file.
 - `void setOnChange(std::function<void(const KeyboardLayout*)>)` — fired whenever
   the active pointer changes (consumers re-point their `Composer`).
 - `const std::vector<LayoutInfo>& available() const`; `lastErrors()`,
@@ -136,8 +144,11 @@ The input state machine shared by every backend.
 - `void reset()` — clear dead-key/compose/window state (on focus change).
 - `bool deadPending() const`, `bool composing() const`, `const std::u32string& window() const`.
 
-`KeyInput { unsigned vk; bool shift, altgr, caps; }` →
-`EmitOp { bool suppress; int backspaces; std::u32string insert; }`.
+A `KeyInput` provides the virtual key and Shift, AltGr and Caps Lock states.
+The returned `EmitOp` specifies whether to suppress the key, the number of
+code points (`backspaces`) and UTF-16 units (`backspacesUtf16`) to replace,
+and the text to `insert`. When the preceding text differs from `expectedDelete`,
+a backend that can read the document can use `rawCommit` instead.
 
 ```cpp
 core::Composer c; c.setLayout(mgr.current());
@@ -161,7 +172,8 @@ and clipboard.
 - `bool undo()` / `bool redo()` / `canUndo()` / `canRedo()`.
 - `ValidationReport validate() const`; `bool dirty() const`; `void markSaved()`.
 
-Every mutation snapshots the layout for undo and marks the document dirty.
+Undo and redo track the position recorded by `markSaved()`. Moving back to
+the saved state clears `dirty()`. Editing on a new branch discards redo history.
 
 ---
 

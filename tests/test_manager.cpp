@@ -93,3 +93,97 @@ TEST(Manager_NoLayouts_FailsCleanly)
     CHECK(mgr.current() == nullptr);
     CHECK(!err.empty());
 }
+
+TEST(Manager_RefreshTracksAtomicReplacementAndRecoveryByPath)
+{
+    const auto dir = makeDir("atomic");
+    const auto file = dir / "one.json";
+    std::ofstream(file) << R"({"meta":{"id":"custom"},"keys":{"A":"a"}})";
+    KeyboardLayoutManager mgr;
+    using Refresh = KeyboardLayoutManager::Refresh;
+    CHECK(mgr.initialize(dir.string(), "custom"));
+    const auto originalTime = fs::last_write_time(file);
+    const auto* original = mgr.current();
+    CHECK(original != nullptr);
+    std::ofstream(dir / "other.json") << R"({"keys":{"Z":"z"}})";
+    CHECK(mgr.refresh(dir.string(), "custom") == Refresh::Unchanged);
+    CHECK(mgr.current() == original);
+
+    // A partial save has no readable meta.id. Keep the same layout until repaired.
+    std::ofstream(file) << "{";
+    CHECK(mgr.refresh(dir.string(), "custom") == Refresh::Failed);
+    CHECK(mgr.current() == original);
+    CHECK(!mgr.lastErrors().empty());
+    CHECK(mgr.refresh(dir.string(), "custom") == Refresh::Unchanged);
+
+    std::ofstream(dir / "one.tmp") << R"({"meta":{"id":"custom"},"keys":{"C":"c"}})";
+    fs::rename(dir / "one.tmp", file);
+    fs::last_write_time(file, originalTime); // exercise coarse timestamp resolution everywhere
+    CHECK(mgr.refresh(dir.string(), "custom") == Refresh::Activated);
+    CHECK(mgr.current() && mgr.current()->key('C'));
+    CHECK(mgr.lastErrors().empty());
+    CHECK(mgr.refresh(dir.string(), "custom") == Refresh::Unchanged);
+}
+
+TEST(Manager_RefreshFollowsRenamesAndConfigSwitch)
+{
+    const auto dir = makeDir("rename");
+    KeyboardLayoutManager mgr;
+    using Refresh = KeyboardLayoutManager::Refresh;
+    CHECK(mgr.initialize(dir.string(), "one"));
+    CHECK(mgr.refresh(dir.string(), "two") == Refresh::Activated);
+    fs::rename(dir / "two.json", dir / "renamed.json");
+    CHECK(mgr.refresh(dir.string(), "two") == Refresh::Activated);
+    CHECK(fs::path(mgr.currentPath()).filename() == "renamed.json");
+    std::ofstream(dir / "renamed.json") << R"({"meta":{"id":"third"},"keys":{"X":"X"}})";
+    CHECK(mgr.refresh(dir.string(), "two") == Refresh::Activated);
+    CHECK_EQ(mgr.currentId(), std::string("third"));
+    CHECK(mgr.current() && mgr.current()->key('X'));
+}
+
+TEST(Manager_RefreshRemovalAndLateFirstFile)
+{
+    const auto dir = makeDir("recover");
+    KeyboardLayoutManager mgr;
+    using Refresh = KeyboardLayoutManager::Refresh;
+    const KeyboardLayout* seen = nullptr;
+    mgr.setOnChange([&](const KeyboardLayout* l) { seen = l; });
+    CHECK(mgr.initialize(dir.string(), "two"));
+    fs::remove(dir / "two.json");
+    CHECK(mgr.refresh(dir.string(), "two") == Refresh::Activated);
+    CHECK_EQ(mgr.currentId(), std::string("one"));
+    fs::remove(dir / "one.json");
+    CHECK(mgr.refresh(dir.string(), "one") == Refresh::Cleared);
+    CHECK(seen == nullptr && !mgr.current() && mgr.currentPath().empty());
+    CHECK(mgr.refresh(dir.string(), "one") == Refresh::Unchanged);
+    std::ofstream(dir / "added.json") << R"({"keys":{"D":"d"}})";
+    CHECK(mgr.refresh(dir.string(), "one") == Refresh::Activated);
+    CHECK(seen && seen->key('D'));
+}
+
+TEST(Manager_SortedCopyDoesNotTakeOriginalLayoutId)
+{
+    const auto dir = makeDir("copy");
+    std::ofstream(dir / "aaa.json") << R"({"meta":{"id":"one"},"keys":{"X":"x"}})";
+    KeyboardLayoutManager mgr;
+    CHECK(mgr.initialize(dir.string(), "one"));
+    CHECK(mgr.current() && mgr.current()->key('A'));
+    CHECK(mgr.switchTo("aaa"));
+    CHECK(mgr.current() && mgr.current()->key('X'));
+}
+
+TEST(Manager_ReinitializationDropsPreviousDirectoryOnFailure)
+{
+    const auto dir = makeDir("restart");
+    KeyboardLayoutManager mgr;
+    const KeyboardLayout* seen = nullptr;
+    mgr.setOnChange([&](const KeyboardLayout* l) { seen = l; });
+    std::string error;
+    CHECK(mgr.initialize(dir.string(), "one", &error));
+    CHECK(seen != nullptr);
+    CHECK_FALSE(mgr.initialize((dir / "one.json").string(), "one", &error));
+    CHECK(!error.empty());
+    CHECK(!seen && !mgr.current() && mgr.available().empty() && mgr.currentId().empty());
+    CHECK(mgr.initialize(dir.string(), "two", &error));
+    CHECK(seen && error.empty());
+}

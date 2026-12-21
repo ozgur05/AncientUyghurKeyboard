@@ -54,7 +54,6 @@ private:
     // Live-preview keystroke subclass callback.
     static LRESULT CALLBACK PreviewProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
     bool HandlePreviewKeyDown(unsigned vk);
-    void SyncPreviewControl();
 
     static LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
     LRESULT Handle(HWND, UINT, WPARAM, LPARAM);
@@ -84,6 +83,5 @@ private:
     std::wstring         m_filePath;      // empty => untitled
     std::vector<std::wstring> m_recent;
 
-    std::u32string m_previewText;
     core::Composer m_previewComposer;
 };

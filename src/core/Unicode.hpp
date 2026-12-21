@@ -60,41 +60,51 @@ inline void appendUtf16(std::u16string& s, char32_t cp)
     for (int i = 0; i < n; ++i) s += units[i];
 }
 
-// --- Decode a UTF-8 string into codepoints. Invalid bytes -> U+FFFD. ---------
+// Consume one scalar or one malformed prefix. Leave the first unrelated
+// byte for the next call, including when a truncated sequence ends in ASCII.
+inline bool readUtf8(const std::string& s, size_t& i, char32_t& cp)
+{
+    if (i >= s.size()) return false;
+    const auto c = static_cast<unsigned char>(s[i++]);
+    if (c < 0x80) {
+        cp = c;
+        return true;
+    }
+    unsigned extra;
+    char32_t minimum;
+    if ((c >> 5) == 0x6) {
+        cp = c & 0x1F;
+        extra = 1;
+        minimum = 0x80;
+    } else if ((c >> 4) == 0xE) {
+        cp = c & 0x0F;
+        extra = 2;
+        minimum = 0x800;
+    } else if ((c >> 3) == 0x1E) {
+        cp = c & 0x07;
+        extra = 3;
+        minimum = 0x10000;
+    } else {
+        return false;
+    }
+    for (unsigned k = 0; k < extra; ++k) {
+        if (i == s.size()) return false;
+        const auto next = static_cast<unsigned char>(s[i]);
+        if ((next >> 6) != 0x2) return false;
+        cp = (cp << 6) | (next & 0x3F);
+        ++i;
+    }
+    return cp >= minimum && isValidScalar(cp);
+}
+
 inline std::u32string utf8ToUtf32(const std::string& s)
 {
     std::u32string out;
-    out.reserve(s.size());          // <= one codepoint per byte; avoids reallocs
-    size_t i = 0, n = s.size();
-    while (i < n) {
-        unsigned char c = static_cast<unsigned char>(s[i]);
-        char32_t cp;
-        int extra;
-        char32_t minCp;
-        if (c < 0x80)             { cp = c;         extra = 0; minCp = 0x0; }
-        else if ((c >> 5) == 0x6) { cp = c & 0x1F;  extra = 1; minCp = 0x80; }
-        else if ((c >> 4) == 0xE) { cp = c & 0x0F;  extra = 2; minCp = 0x800; }
-        else if ((c >> 3) == 0x1E){ cp = c & 0x07;  extra = 3; minCp = 0x10000; }
-        else { out += kReplacement; ++i; continue; }
-
-        if (i + static_cast<size_t>(extra) >= n) { out += kReplacement; break; }
-        bool ok = true;
-        for (int k = 1; k <= extra; ++k) {
-            unsigned char cc = static_cast<unsigned char>(s[i + k]);
-            if ((cc >> 6) != 0x2) { ok = false; break; }
-            cp = (cp << 6) | (cc & 0x3F);
-        }
-        if (!ok) {
-            // Malformed continuation byte: emit one U+FFFD and resync at i+1.
-            out += kReplacement; ++i; continue;
-        }
-        if (cp < minCp || !isValidScalar(cp)) {
-            // Structurally complete but illegal (overlong / surrogate / out-of-range):
-            // consume the whole attempted sequence as a single U+FFFD.
-            out += kReplacement; i += static_cast<size_t>(extra) + 1; continue;
-        }
-        out += cp;
-        i += static_cast<size_t>(extra) + 1;
+    out.reserve(s.size());
+    size_t i = 0;
+    while (i < s.size()) {
+        char32_t cp = 0;
+        out += readUtf8(s, i, cp) ? cp : kReplacement;
     }
     return out;
 }

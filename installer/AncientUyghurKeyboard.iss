@@ -57,6 +57,7 @@ SetupIconFile=..\src\app.ico
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\{#AppExeName}
 LicenseFile={#SourceDir}\LICENSE
@@ -84,15 +85,61 @@ Name: "{group}\{#AppName}";                 Filename: "{app}\{#AppExeName}"
 Name: "{group}\{#AppName} Layout Designer"; Filename: "{app}\{#DesignerExeName}"
 Name: "{group}\{cm:UninstallProgram,{#AppName}}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}";           Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
-Name: "{userstartup}\{#AppName}";           Filename: "{app}\{#AppExeName}"; Tasks: startupicon
+
+[Registry]
+; Share the tray menu's per-user setting. The task remains optional.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "AncientUyghurKeyboard"; ValueData: """{app}\{#AppExeName}"""; Tasks: startupicon
+
+[InstallDelete]
+Type: files; Name: "{userstartup}\{#AppName}.lnk"; Check: IsOurLegacyShortcut
 
 [Run]
 Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
 ; If an elevated install registered the optional TSF DLL, unregister it cleanly.
-Filename: "{sys}\regsvr32.exe"; Parameters: "/u /s ""{app}\{#TsfDllName}"""; Flags: runhidden; RunOnceId: "UnregisterAukTsf"; Check: IsAdminInstallMode
+Filename: "{sys}\regsvr32.exe"; Parameters: "/u /s ""{app}\{#TsfDllName}"""; Flags: runhidden; RunOnceId: "UnregisterAukTsf"; Check: IsOurRegisteredTsf
 
 ; NOTE: no [UninstallDelete]. User data under %APPDATA%\AncientUyghurKeyboard
 ; (config.ini, app.log, installed_version.txt, user layouts) is intentionally
 ; left in place so settings and custom layouts survive uninstall/reinstall.
+
+[Code]
+function IsOurLegacyShortcut: Boolean;
+var
+  Path: String;
+  Shell, Link: Variant;
+begin
+  Result := False;
+  Path := ExpandConstant('{userstartup}\{#AppName}.lnk');
+  if not FileExists(Path) then Exit;
+  try
+    Shell := CreateOleObject('WScript.Shell');
+    Link := Shell.CreateShortcut(Path);
+    Result := CompareText(Link.TargetPath, ExpandConstant('{app}\{#AppExeName}')) = 0;
+  except
+    Log('Could not verify the target of the old startup shortcut. Leaving it in place.');
+  end;
+end;
+
+function IsOurRegisteredTsf: Boolean;
+var
+  RegisteredPath: String;
+begin
+  Result := IsAdminInstallMode and
+    RegQueryStringValue(HKCR, 'CLSID\{9A3B2C1D-4E5F-4A6B-8C7D-0E1F2A3B4C5D}\InprocServer32',
+                        '', RegisteredPath) and
+    (CompareText(RegisteredPath, ExpandConstant('{app}\{#TsfDllName}')) = 0);
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Command: String;
+  RunKey: String;
+begin
+  if CurUninstallStep <> usUninstall then Exit;
+  RunKey := 'Software\Microsoft\Windows\CurrentVersion\Run';
+  if RegQueryStringValue(HKCU, RunKey, 'AncientUyghurKeyboard', Command) and
+     (CompareText(Command, ExpandConstant('"{app}\{#AppExeName}"')) = 0) then
+    RegDeleteValue(HKCU, RunKey, 'AncientUyghurKeyboard');
+end;

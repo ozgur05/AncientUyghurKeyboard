@@ -138,14 +138,6 @@ HICON CreateBadgedTrayIcon(HINSTANCE hInst, bool enabled)
     return outIcon;
 }
 
-bool FileWriteTime(const std::wstring& path, FILETIME& out)
-{
-    WIN32_FILE_ATTRIBUTE_DATA fad{};
-    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fad))
-        return false;
-    out = fad.ftLastWriteTime;
-    return true;
-}
 } // namespace
 
 Application::~Application()
@@ -177,7 +169,7 @@ int Application::Run(HINSTANCE hInstance)
     m_install = InstallerHelper::Startup();
     m_config.SetDataRoot(m_install.dataRoot);
 
-    m_config.Load();
+    m_config.Load(m_install.status.kind == core::LaunchKind::Downgrade);
     Logger::Instance().Init(m_config.LogPath(), m_config.GetLogLevel());
     Logger::Instance().Info(L"=== AncientUyghurKeyboard starting ===");
     Logger::Instance().Info(L"Build: " + win::Utf8ToWide(buildinfo::full()));
@@ -300,8 +292,6 @@ bool Application::InitLayouts()
     const std::string dir       = win::WideToUtf8(m_config.LayoutsDir());
     const std::string preferred = win::WideToUtf8(m_config.LayoutName());
 
-    FileWriteTime(m_config.LayoutsDir(), m_layoutsDirWriteTime);
-
     std::string err;
     if (!m_manager.initialize(dir, preferred, &err)) {
         Logger::Instance().Error(L"Layout init failed: " + win::Utf8ToWide(err));
@@ -314,7 +304,6 @@ bool Application::InitLayouts()
     for (const auto& w : m_manager.lastWarnings())
         Logger::Instance().Warn(L"layout: " + win::Utf8ToWide(w));
 
-    UpdateWatchState();
     UpdateTrayIconAndTip();
     Logger::Instance().Info(L"Active layout: " + win::Utf8ToWide(m_manager.currentId()));
     return true;
@@ -367,93 +356,43 @@ void Application::SwitchLayout(const std::string& id)
 
     m_config.SetLayoutName(win::Utf8ToWide(id));
     m_config.Save(); // persist immediately so TSF & sign-out see the new choice
-    UpdateWatchState();
     UpdateTrayIconAndTip();
     Notify(L"Layout switched", win::Utf8ToWide(id).c_str(), false);
 }
 
-void Application::UpdateWatchState()
-{
-    m_watchPath.clear();
-    m_watchWriteTime = FILETIME{};
-    const std::string& id = m_manager.currentId();
-    for (const auto& info : m_manager.available()) {
-        if (info.id == id) {
-            m_watchPath = win::Utf8ToWide(info.path);
-            FileWriteTime(m_watchPath, m_watchWriteTime);
-            break;
-        }
-    }
-}
-
-bool Application::RescanLayoutsIfDirChanged(bool force)
-{
-    FILETIME dirFt{};
-    const bool dirExists = FileWriteTime(m_config.LayoutsDir(), dirFt);
-    if (!force && dirExists && CompareFileTime(&dirFt, &m_layoutsDirWriteTime) == 0)
-        return false;
-
-    if (dirExists)
-        m_layoutsDirWriteTime = dirFt;
-    else
-        m_layoutsDirWriteTime = FILETIME{};
-
-    const std::string dir = win::WideToUtf8(m_config.LayoutsDir());
-    m_manager.rescan(dir);
-    return true;
-}
-
 void Application::CheckLayoutReload()
 {
-    // 1. Detect added/deleted/renamed layouts in the layouts directory.
-    if (RescanLayoutsIfDirChanged(false)) {
-        const std::string curId = m_manager.currentId();
-        bool stillPresent = false;
-        for (const auto& info : m_manager.available()) {
-            if (info.id == curId) { stillPresent = true; break; }
-        }
-        if (!stillPresent && !curId.empty()) {
-            for (const auto& info : m_manager.available()) {
-                if (info.valid && m_manager.switchTo(info.id)) {
-                    m_config.SetLayoutName(win::Utf8ToWide(info.id));
-                    m_config.Save();
-                    UpdateWatchState();
-                    UpdateTrayIconAndTip();
-                    Notify(L"Layout removed",
-                           (L"Switched to " + win::Utf8ToWide(info.id)).c_str(), false);
-                    return;
-                }
-            }
-        } else {
-            UpdateWatchState();
-        }
-    }
-
-    // 2. Detect in-place edits to the active layout file.
-    if (m_watchPath.empty())
-        return;
-    FILETIME ft{};
-    if (!FileWriteTime(m_watchPath, ft))
-        return; // file briefly gone (editor rewriting) — retry next tick
-    if (CompareFileTime(&ft, &m_watchWriteTime) == 0)
-        return;
-
-    m_watchWriteTime = ft; // record now so a bad file doesn't retry every tick
-    if (m_manager.reloadCurrent()) {
-        for (const auto& w : m_manager.lastWarnings())
-            Logger::Instance().Warn(L"layout: " + win::Utf8ToWide(w));
-        UpdateTrayIconAndTip();
-        Notify(L"Layout reloaded", win::Utf8ToWide(m_manager.currentId()).c_str(), false);
-    } else {
+    using Refresh = core::KeyboardLayoutManager::Refresh;
+    const auto previous = m_manager.currentId();
+    const auto result = m_manager.refresh(win::WideToUtf8(m_config.LayoutsDir()),
+                                          win::WideToUtf8(m_config.LayoutName()));
+    if (result == Refresh::Unchanged) return;
+    if (result == Refresh::Failed) {
         for (const auto& e : m_manager.lastErrors())
             Logger::Instance().Error(L"layout: " + win::Utf8ToWide(e));
-        Notify(L"Layout reload failed", L"Kept the previous layout; see log.", true);
+        Notify(L"Layout reload failed", L"Kept the previous layout. See the log.", true);
+        return;
+    }
+
+    UpdateTrayIconAndTip();
+    if (result == Refresh::Cleared) {
+        Notify(L"No usable layout", L"Typing passes through until a valid layout is available.", true);
+        return;
+    }
+    for (const auto& w : m_manager.lastWarnings())
+        Logger::Instance().Warn(L"layout: " + win::Utf8ToWide(w));
+    const std::wstring id = win::Utf8ToWide(m_manager.currentId());
+    if (previous != m_manager.currentId()) {
+        m_config.SetLayoutName(id);
+        m_config.Save();
+        Notify(L"Layout switched", id.c_str(), false);
+    } else {
+        Notify(L"Layout reloaded", id.c_str(), false);
     }
 }
 
 void Application::Shutdown()
 {
-    m_instanceMutex.reset();
     if (m_hwnd)
         KillTimer(m_hwnd, kReloadTimer);
     m_engine.Uninstall();
@@ -522,8 +461,9 @@ void Application::LaunchDesigner()
 {
     const std::wstring exe = Config::ExeDir() + L"\\AncientUyghurDesigner.exe";
     std::wstring params;
-    if (!m_watchPath.empty())
-        params = L"\"" + m_watchPath + L"\"";
+    const auto watchPath = win::Utf8ToWide(m_manager.currentPath());
+    if (!watchPath.empty())
+        params = L"\"" + watchPath + L"\"";
     HINSTANCE rc = ShellExecuteW(m_hwnd, L"open", exe.c_str(),
                                  params.empty() ? nullptr : params.c_str(),
                                  Config::ExeDir().c_str(), SW_SHOWNORMAL);
@@ -575,15 +515,19 @@ void Application::SetRunAtStartup(bool enable)
         Notify(L"Run at Sign-in", L"Could not update Windows startup setting.", true);
         return;
     }
+    LONG result;
     if (enable) {
         std::wstring quotedExe = L"\"" + win::ModulePath(nullptr) + L"\"";
-        RegSetValueExW(key, kRunRegValue, 0, REG_SZ,
-                       reinterpret_cast<const BYTE*>(quotedExe.c_str()),
-                       static_cast<DWORD>((quotedExe.size() + 1) * sizeof(wchar_t)));
+        result = RegSetValueExW(key, kRunRegValue, 0, REG_SZ,
+                                reinterpret_cast<const BYTE*>(quotedExe.c_str()),
+                                static_cast<DWORD>((quotedExe.size() + 1) * sizeof(wchar_t)));
     } else {
-        RegDeleteValueW(key, kRunRegValue);
+        result = RegDeleteValueW(key, kRunRegValue);
+        if (result == ERROR_FILE_NOT_FOUND) result = ERROR_SUCCESS;
     }
     RegCloseKey(key);
+    if (result != ERROR_SUCCESS)
+        Notify(L"Run at Sign-in", L"Could not update Windows startup setting.", true);
 }
 
 void Application::ShowAboutDialog()
@@ -607,7 +551,7 @@ void Application::ShowAboutDialog()
 
 void Application::ShowContextMenu()
 {
-    RescanLayoutsIfDirChanged(false);
+    CheckLayoutReload();
 
     POINT pt;
     GetCursorPos(&pt);

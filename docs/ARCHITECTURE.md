@@ -38,7 +38,7 @@ and linked by every frontend and by the test/benchmark executables.
 
 | Module | Responsibility |
 |---|---|
-| `KeyboardLayout` | In-memory layout model: keys × modifier levels, dead keys, ligatures, compose sequences (O(1) hash-indexed), metadata, Caps-Lock/normalize flags |
+| `KeyboardLayout` | In-memory layout model: keys × modifier levels, dead keys, ligatures, compose sequences in a prefix tree, metadata, Caps-Lock/normalize flags |
 | `LayoutParser` | JSON → `KeyboardLayout` (structural parsing, scalar validation) |
 | `LayoutValidator` | Semantic validation: dangling dead keys, duplicate/non-scalar glyphs, ambiguous compose sequences |
 | `LayoutSerializer` | `KeyboardLayout` → JSON (round-trip stable with the parser) |
@@ -53,16 +53,16 @@ and linked by every frontend and by the test/benchmark executables.
 
 ### The Composer — the shared brain
 
-Every frontend translates a physical key into a `core::KeyInput`
-(`{vk, shift, altgr, caps}`) and calls `Composer::process`, which returns an
-`EmitOp {suppress, backspaces, insert}`. Dead keys, compose sequences, ligature
-collapsing, and NFC reconciliation all live here, so all three backends behave
-identically and the behavior is covered by unit tests.
+Each frontend passes the virtual key and modifier state to `Composer::process`.
+The composer resolves dead keys, compose sequences, ligatures and normalization.
+It keeps a short history of emitted text so it can describe edits to a previous
+commit in an `EmitOp`.
 
-> **Reconciliation model.** Because a hook/TSF backend cannot read the target
-> document, cross-keystroke normalization/ligatures are reconciled by emitting
-> Backspaces against a locally-tracked window. This is best-effort and
-> editor-dependent; it is documented in `Composer.hpp`.
+The global hook cannot read the target document and uses simulated Backspace
+events. The result depends on how the editor handles Backspace. The TSF service
+and Designer preview can check the selection and preceding UTF-16 text. They
+replace a matching range in one edit. If the caret moved or the text differs,
+they use the standalone output for the new key.
 
 ## Frontends
 
@@ -79,8 +79,9 @@ identically and the behavior is covered by unit tests.
 
 ## Data & configuration
 
-- **Layouts**: JSON files. User layouts live under `%APPDATA%\…\layouts`; the
-  installer/portable payload seeds the bundled ones there on first run.
+- User layouts live in the data root's `layouts` subfolder. The installed app
+  seeds missing layouts and backs up older valid layouts before upgrading them.
+  A portable copy uses the bundled directory directly.
 - **Config**: `config.ini` (key=value) and `app.log` under the resolved data
   root (`%APPDATA%\…` or the exe folder in portable mode).
 - **Version marker**: `installed_version.txt` drives install/upgrade detection.

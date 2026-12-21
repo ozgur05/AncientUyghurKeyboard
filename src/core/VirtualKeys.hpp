@@ -57,6 +57,13 @@ enum : unsigned {
     OEM_102    = 0xE2, // ISO 102nd key (<>| next to Left Shift)
 };
 
+// Generic and side-specific Shift, Ctrl and Alt codes, plus both Windows keys and Caps.
+inline bool isModifier(unsigned code)
+{
+    return code == Shift || code == Control || code == Menu || code == Capital ||
+           code == LWin || code == RWin || (code >= 0xA0 && code <= 0xA5);
+}
+
 // Parse "0x1B" / "27" numeric spellings. Returns nullopt on failure or out-of-range VK.
 inline std::optional<unsigned> parseNumeric(const std::string& s)
 {

@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 #include <optional>
+#include <filesystem>
+#include <map>
 
 namespace core {
 
@@ -17,6 +19,12 @@ struct LayoutInfo {
     std::string name;    // display name (meta.name)
     std::string path;    // absolute/normalized path to the .json file
     bool        valid = true; // parsed + validated cleanly during scan
+};
+
+struct LayoutStamp {
+    std::filesystem::file_time_type modified;
+    std::uintmax_t size;
+    bool operator==(const LayoutStamp&) const = default;
 };
 
 class LayoutRegistry {
@@ -31,6 +39,10 @@ public:
     // (Re)scan a directory. Returns the number of layout files discovered.
     size_t scan(const std::string& directory);
 
+    // Poll file names and stamps. Only parse layouts when the snapshot changes.
+    bool refresh(const std::string& directory, bool force = false);
+    std::optional<LayoutStamp> stamp(const std::string& path) const;
+
     const std::vector<LayoutInfo>& layouts() const { return m_layouts; }
     const LayoutInfo* find(const std::string& id) const;
 
@@ -39,6 +51,7 @@ public:
 
 private:
     std::vector<LayoutInfo> m_layouts;
+    std::map<std::string, LayoutStamp> m_files;
 };
 
 } // namespace core

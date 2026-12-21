@@ -9,6 +9,7 @@
 #include "LayoutRegistry.hpp"
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -16,6 +17,7 @@ namespace core {
 
 class KeyboardLayoutManager {
 public:
+    enum class Refresh { Unchanged, Activated, Failed, Cleared };
     // Callback invoked whenever the active layout pointer changes (including
     // reloads). The pointer is valid until the next change; may be nullptr.
     using ChangeCallback = std::function<void(const KeyboardLayout*)>;
@@ -29,11 +31,14 @@ public:
 
     // Re-scan the directory (e.g. after files are added/removed).
     size_t rescan(const std::string& directory);
+    // Hot reload for both Windows backends. A failed edit keeps the last good layout.
+    Refresh refresh(const std::string& directory, const std::string& preferredId);
 
     const std::vector<LayoutInfo>& available() const { return m_registry.layouts(); }
 
     const KeyboardLayout* current() const { return m_current.get(); }
     const std::string&    currentId() const { return m_currentId; }
+    const std::string&    currentPath() const { return m_currentPath; }
 
     // Activate another layout by id. Returns true on success; on failure the
     // previous layout stays active and diagnostics land in last*().
@@ -49,10 +54,13 @@ public:
 
 private:
     bool activate(const std::string& id);
+    void clearActive();
 
     LayoutRegistry                  m_registry;
     std::unique_ptr<KeyboardLayout> m_current;
     std::string                     m_currentId;
+    std::string                     m_currentPath;
+    std::optional<LayoutStamp>      m_currentStamp;
     ChangeCallback                  m_onChange;
     std::vector<std::string>        m_lastErrors;
     std::vector<std::string>        m_lastWarnings;

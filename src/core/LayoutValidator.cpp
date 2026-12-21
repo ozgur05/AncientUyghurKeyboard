@@ -4,6 +4,7 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <string_view>
 #include <cstdint>
 
 namespace core {
@@ -80,9 +81,9 @@ ValidationReport LayoutValidator::validate(const KeyboardLayout& layout)
     }
 
     // 3. Ligatures: scalar codepoints and cycle warnings.
-    const auto& ligs = layout.ligatures();
-    for (size_t i = 0; i < ligs.size(); ++i) {
-        const auto& l = ligs[i];
+    using Rule = std::pair<std::u32string_view, std::u32string_view>;
+    std::set<Rule> rules;
+    for (const auto& l : layout.ligatures()) {
         if (!allScalar(l.sequence) || !allScalar(l.result))
             rep.errors.push_back("ligature has a non-scalar codepoint");
         if (l.sequence != l.result && l.result.size() >= l.sequence.size() &&
@@ -91,37 +92,33 @@ ValidationReport LayoutValidator::validate(const KeyboardLayout& layout)
             rep.warnings.push_back("ligature " + glyphStr(l.sequence) +
                 " -> " + glyphStr(l.result) + " re-triggers itself");
         }
-        for (size_t j = i + 1; j < ligs.size(); ++j) {
-            if (l.sequence != l.result &&
-                l.sequence == ligs[j].result && l.result == ligs[j].sequence) {
-                rep.warnings.push_back("ligature cycle between " +
-                    glyphStr(l.sequence) + " and " + glyphStr(l.result));
-            }
-        }
+        if (l.sequence != l.result && rules.emplace(l.sequence, l.result).second &&
+            rules.contains(Rule{l.result, l.sequence}))
+            rep.warnings.push_back("ligature cycle between " +
+                glyphStr(l.result) + " and " + glyphStr(l.sequence));
     }
 
     // 4. Compose sequences: duplicates and prefix ambiguity.
     const auto& seqs = layout.composeSequences();
     std::set<std::u32string> seen;
     for (const auto& s : seqs) {
-        if (s.keys.empty() || s.output.empty()) {
-            rep.warnings.push_back("compose sequence with empty keys/output");
-            continue;
-        }
         if (!allScalar(s.keys) || !allScalar(s.output))
             rep.errors.push_back("compose sequence has a non-scalar codepoint");
+        if (s.keys.empty() || s.output.empty())
+            rep.warnings.push_back("compose sequence with empty keys/output");
+        if (s.keys.empty()) continue;
         if (!seen.insert(s.keys).second)
             rep.warnings.push_back("duplicate compose sequence " + glyphStr(s.keys));
     }
-    // Exact-that-is-also-a-prefix -> the longer sequence is unreachable.
-    for (const auto& a : seqs) {
-        for (const auto& b : seqs) {
-            if (&a == &b) continue;
-            if (b.keys.size() > a.keys.size() &&
-                b.keys.compare(0, a.keys.size(), a.keys) == 0) {
-                rep.warnings.push_back("compose sequence " + glyphStr(b.keys) +
-                    " is unreachable: shorter " + glyphStr(a.keys) + " matches first");
-            }
+    // In lexicographic order, a prefix precedes all its extensions. Report
+    // each unreachable sequence just once, with its shortest blocking prefix.
+    const std::u32string* prefix = nullptr;
+    for (const auto& keys : seen) {
+        if (prefix && keys.starts_with(*prefix)) {
+            rep.warnings.push_back("compose sequence " + glyphStr(keys) +
+                " is unreachable: shorter " + glyphStr(*prefix) + " matches first");
+        } else {
+            prefix = &keys;
         }
     }
 

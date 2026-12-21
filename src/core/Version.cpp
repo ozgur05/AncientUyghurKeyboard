@@ -14,11 +14,11 @@ std::optional<Version> Version::parse(const std::string& in)
     s = s.substr(start);
     if (!s.empty() && (s[0] == 'v' || s[0] == 'V')) s.erase(0, 1);
     size_t cut = s.find_first_of("-+");
-    if (cut != std::string::npos) s = s.substr(0, cut);
+    if (cut != std::string::npos) s.resize(cut);
     // Trim trailing whitespace.
     size_t end = s.find_last_not_of(" \t\r\n");
     if (end == std::string::npos) return std::nullopt;
-    s = s.substr(0, end + 1);
+    s.resize(end + 1);
     if (s.empty()) return std::nullopt;
 
     int parts[3] = {0, 0, 0};

@@ -5,6 +5,7 @@
 #include "../resource.h"
 #include "../BuildInfo.hpp"
 #include "../win/WinPaths.h"
+#include "../win/LayoutFiles.h"
 #include "../core/LayoutSerializer.hpp"
 #include "../core/Normalizer.hpp"
 #include "../core/VirtualKeys.hpp"
@@ -160,6 +161,10 @@ int DesignerWindow::Run(HINSTANCE hInstance, int nCmdShow, const std::wstring& i
         // When keyboard focus is inside the Live Preview box, let Ctrl+C / Ctrl+A
         // work on the preview text rather than triggering Copy Key on the canvas.
         HACCEL activeAccel = (GetFocus() == m_preview) ? hFileAccel : hCanvasAccel;
+        // Consume mapped keys before TranslateMessage can queue a second WM_CHAR.
+        if (msg.hwnd == m_preview && (msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN)
+            && HandlePreviewKeyDown(static_cast<unsigned>(msg.wParam)))
+            continue;
         if (!TranslateAcceleratorW(m_hwnd, activeAccel, &msg)) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
@@ -466,13 +471,13 @@ void DesignerWindow::PaintCanvas(HDC hdc, const RECT& area)
                 SelectObject(memDc, m_capFont);
                 SetTextColor(memDc, RGB(28, 78, 156));
                 DrawTextW(memDc, glyphText.c_str(), -1, &pill,
-                          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                          DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
             } else {
                 SelectObject(memDc, dispKind == CapDisplayKind::UyghurGlyph
                                     ? m_uyghurFont : m_asciiGlyphFont);
                 SetTextColor(memDc, RGB(18, 24, 38));
                 DrawTextW(memDc, glyphText.c_str(), -1, &gr,
-                          DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                          DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
             }
         }
     }
@@ -588,7 +593,6 @@ void DesignerWindow::SetBoard(BoardType b)
 
 void DesignerWindow::ClearPreview()
 {
-    m_previewText.clear();
     m_previewComposer.reset();
     if (m_preview) SetWindowTextW(m_preview, L"");
 }
@@ -668,26 +672,18 @@ bool DesignerWindow::ReadFile(const std::wstring& path, std::string& out)
 
 bool DesignerWindow::WriteFileBackup(const std::wstring& path, const std::string& data)
 {
-    std::error_code ec;
-    if (fs::exists(fs::path(path), ec)) {
-        fs::copy_file(fs::path(path), fs::path(path + L".bak"),
-                      fs::copy_options::overwrite_existing, ec);
-    }
-
-    const std::wstring tmp = path + L".tmp";
+    const auto tmp = win::LayoutTempPath(path);
     {
         std::ofstream out(fs::path(tmp), std::ios::binary | std::ios::trunc);
         if (!out.is_open()) return false;
         out.write(data.data(), static_cast<std::streamsize>(data.size()));
-        out.flush();
+        out.close();
         if (!out.good()) {
-            out.close();
             DeleteFileW(tmp.c_str());
             return false;
         }
     }
-    if (!MoveFileExW(tmp.c_str(), path.c_str(),
-                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    if (!win::PublishLayout(tmp, path)) {
         DeleteFileW(tmp.c_str());
         return false;
     }
@@ -730,7 +726,7 @@ bool DesignerWindow::OpenPath(const std::wstring& path)
     if (ReadFile(path, data) && m_doc.loadFromJson(data, &err)) {
         m_filePath = path;
         m_selectedVk = 0;
-        AddRecent(path);
+        AddRecent(m_filePath);
         m_previewComposer.setLayout(&m_doc.layout());
         ClearPreview();
         RefreshTitle();
@@ -771,23 +767,26 @@ bool DesignerWindow::SaveToPath(const std::wstring& path, bool isSaveAs)
     // or performing Save As to a new filename, avoiding duplicate meta.id collisions.
     const std::string stem = pathToUtf8(fs::path(path).stem());
     const std::string oldStem = m_filePath.empty() ? "" : pathToUtf8(fs::path(m_filePath).stem());
+    LayoutMeta meta = m_doc.layout().meta();
     if (safeFileStemId(stem)) {
-        LayoutMeta meta = m_doc.layout().meta();
         const bool shouldSyncId = (meta.id.empty() || meta.id == "new_layout") ||
                                   (isSaveAs && stem != oldStem && meta.id == oldStem);
         if (shouldSyncId && meta.id != stem) {
             if (meta.name.empty() || meta.name == "New Layout")
                 meta.name = stem;
             meta.id = stem;
-            m_doc.setMeta(meta);
         }
     }
 
-    if (!WriteFileBackup(path, m_doc.toJson())) {
-        MessageBoxW(m_hwnd, L"Failed to write layout file.", L"Save", MB_ICONERROR);
+    // A failed Save As must not rename the open document or change undo history.
+    KeyboardLayout saved = m_doc.layout();
+    saved.meta() = meta;
+    if (!WriteFileBackup(path, LayoutSerializer::toJson(saved))) {
+        MessageBoxW(m_hwnd, L"Failed to back up or write the layout file.", L"Save", MB_ICONERROR);
         return false;
     }
     m_filePath = path;
+    if (meta.id != m_doc.layout().meta().id) m_doc.setMeta(meta);
     m_doc.markSaved();
     AddRecent(m_filePath);
     RefreshTitle();
@@ -829,20 +828,20 @@ LRESULT CALLBACK MetaProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     if (msg == WM_COMMAND && st) {
         int id = LOWORD(wp);
         if (id == IDOK) {
-            wchar_t b[512];
-            auto get = [&](HWND h) { GetWindowTextW(h, b, 511); return toUtf8(b); };
+            auto get = [](HWND h) { return toUtf8(ControlText(h)); };
             st->result.id          = get(st->id);
             st->result.name        = get(st->name);
             st->result.language    = get(st->lang);
             st->result.author      = get(st->author);
             st->result.description = get(st->desc);
-            GetWindowTextW(st->ver, b, 511);
-            try {
-                int v = std::stoi(b);
-                st->result.version = (v >= 0 && v <= 1000000) ? v : 1;
-            } catch (...) {
-                st->result.version = 1;
+            const auto version = ControlText(st->ver);
+            if (version.empty() || version.find_first_not_of(L"0123456789") != std::wstring::npos ||
+                version.size() > 7 || std::stoi(version) > 1000000) {
+                MessageBoxW(hwnd, L"Enter a version from 0 to 1000000.", L"Invalid version", MB_ICONWARNING);
+                SetFocus(st->ver);
+                return 0;
             }
+            st->result.version = std::stoi(version);
             st->accepted = true;
             st->done = true;
             return 0;
@@ -996,26 +995,9 @@ void DesignerWindow::RebuildRecentMenu()
 
 // ---- Live preview (direct WM_KEYDOWN/WM_SYSKEYDOWN -> core::Composer) -------
 
-void DesignerWindow::SyncPreviewControl()
-{
-    std::u16string u16 = unicode::utf32ToUtf16(m_previewText);
-    std::wstring w(reinterpret_cast<const wchar_t*>(u16.c_str()), u16.size());
-    SetWindowTextW(m_preview, w.c_str());
-    SendMessageW(m_preview, EM_SETSEL, w.size(), w.size());
-    SendMessageW(m_preview, EM_SCROLLCARET, 0, 0);
-}
-
 bool DesignerWindow::HandlePreviewKeyDown(unsigned vk)
 {
-    switch (vk) {
-        case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT:
-        case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL:
-        case VK_MENU: case VK_LMENU: case VK_RMENU:
-        case VK_LWIN: case VK_RWIN: case VK_CAPITAL:
-            return false;
-        default:
-            break;
-    }
+    if (vk::isModifier(vk)) return false;
 
     auto down = [](int k) { return (GetKeyState(k) & 0x8000) != 0; };
     const bool shift = down(VK_SHIFT);
@@ -1032,84 +1014,53 @@ bool DesignerWindow::HandlePreviewKeyDown(unsigned vk)
         return false;
     }
 
-    KeyInput in;
-    in.vk    = vk;
-    in.shift = shift;
-    in.altgr = altgr;
-    in.caps  = caps;
+    DWORD start = 0, end = 0;
+    SendMessageW(m_preview, EM_GETSEL, reinterpret_cast<WPARAM>(&start),
+                 reinterpret_cast<LPARAM>(&end));
+    auto op = m_previewComposer.process({vk, shift, altgr, caps});
 
-    EmitOp op = m_previewComposer.process(in);
-
-    for (int i = 0; i < op.backspaces && !m_previewText.empty(); ++i) {
-        // Edit-buffer newline is CRLF: pop both '\r' and '\n' as one break.
-        if (m_previewText.size() >= 2 &&
-            m_previewText.back() == U'\n' &&
-            m_previewText[m_previewText.size() - 2] == U'\r') {
-            m_previewText.pop_back();
-            m_previewText.pop_back();
+    // Use the edit control's real selection and UTF-16 text. Native navigation,
+    // paste, undo and mouse selections must survive subsequent mapped keys.
+    if (op.backspacesUtf16 > 0) {
+        const auto text = ControlText(m_preview);
+        const auto expected = unicode::utf32ToUtf16(op.expectedDelete);
+        if (start == end && start <= text.size() && start >= expected.size() &&
+            std::equal(expected.begin(), expected.end(), text.data() + (start - expected.size()))) {
+            start -= static_cast<DWORD>(expected.size());
+            SendMessageW(m_preview, EM_SETSEL, start, end);
         } else {
-            m_previewText.pop_back();
+            op.insert = op.rawCommit;
+            m_previewComposer.reset();
         }
-    }
-    m_previewText += op.insert;
-
-    if (!op.suppress) {
-        if (vk == vk::Back) {
-            if (!m_previewText.empty()) {
-                if (m_previewText.size() >= 2 &&
-                    m_previewText.back() == U'\n' &&
-                    m_previewText[m_previewText.size() - 2] == U'\r') {
-                    m_previewText.pop_back();
-                    m_previewText.pop_back();
-                } else {
-                    m_previewText.pop_back();
-                }
-            }
-        } else if (vk == vk::Space) {
-            m_previewText += U' ';
-        } else if (vk == vk::Enter) {
-            m_previewText += U"\r\n";
-        } else if (vk == vk::Tab) {
-            m_previewText += U'\t';
-        } else {
-            // Translate unmapped key via OS ToUnicode so Shift+digit (!@#) works.
-            BYTE ks[256] = {};
-            if (GetKeyboardState(ks)) {
-                wchar_t wbuf[8] = {};
-                UINT scan = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC);
-                int n = ToUnicode(vk, scan, ks, wbuf, 7, 0x4);
-                if (n > 0) {
-                    std::u16string u16(reinterpret_cast<const char16_t*>(wbuf),
-                                       static_cast<size_t>(n));
-                    std::u32string u32 = unicode::utf16ToUtf32(u16);
-                    for (char32_t cp : u32)
-                        if (cp >= 0x20) m_previewText += cp;
-                }
-            }
+    } else if (!op.suppress && vk == vk::Back) {
+        if (start == end) {
+            if (start == 0) return true;
+            const auto text = ControlText(m_preview);
+            if (start > text.size()) return false;
+            --start;
+            if (start > 0 && ((text[start] == L'\n' && text[start - 1] == L'\r') ||
+                (unicode::isLowSurrogate(text[start]) && unicode::isHighSurrogate(text[start - 1]))))
+                --start;
+            SendMessageW(m_preview, EM_SETSEL, start, end);
         }
+    } else if (op.insert.empty()) {
+        return op.suppress; // let the control handle unmapped keys normally
     }
 
-    SyncPreviewControl();
-    return true;
+    const auto u16 = unicode::utf32ToUtf16(op.insert);
+    const std::wstring replacement(u16.begin(), u16.end());
+    SendMessageW(m_preview, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(replacement.c_str()));
+    SendMessageW(m_preview, EM_SCROLLCARET, 0, 0);
+    return op.suppress || vk == vk::Back;
 }
 
 LRESULT CALLBACK DesignerWindow::PreviewProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
                                              UINT_PTR, DWORD_PTR ref)
 {
     auto* self = reinterpret_cast<DesignerWindow*>(ref);
-    if (self) {
-        if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) {
-            if (self->HandlePreviewKeyDown(static_cast<unsigned>(wp)))
-                return 0;
-        } else if (msg == WM_CHAR || msg == WM_SYSCHAR) {
-            // Suppress translated WM_CHAR/WM_SYSCHAR when we already handled WM_KEYDOWN
-            // (keep Ctrl+C = 0x03 / Ctrl+A = 0x01 working for copy/select-all).
-            if (wp >= 0x20 || wp == L'\b' || wp == L'\r' || wp == L'\t')
-                return 0;
-            if (msg == WM_SYSCHAR)
-                return 0; // silence AltGr system beep in EDIT control
-        }
-    }
+    if (self && (msg == WM_LBUTTONDOWN || msg == WM_KILLFOCUS || msg == WM_PASTE ||
+                 msg == WM_CUT || msg == WM_UNDO || msg == WM_CLEAR))
+        self->m_previewComposer.reset();
     return DefSubclassProc(hwnd, msg, wp, lp);
 }
 

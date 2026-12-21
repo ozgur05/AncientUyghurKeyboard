@@ -39,16 +39,13 @@ std::optional<char32_t> parseCodepointToken(const json::Value& v, std::string& e
     }
     if (v.isString()) {
         const std::string& s = v.asString();
-        std::string t;
-        for (char c : s) if (!ascii::isSpace(c)) t += c;
+        const std::string t = ascii::trim(s);
         if (t.empty()) { err = "empty codepoint token"; return std::nullopt; }
         try {
             std::string digits;
             int base = 10;
-            if (t.size() > 2 && (t[0] == 'U' || t[0] == 'u') && t[1] == '+') {
-                digits = t.substr(2);
-                base = 16;
-            } else if (t.size() > 2 && t[0] == '0' && (t[1] == 'x' || t[1] == 'X')) {
+            if (t.size() > 2 && (((t[0] == 'U' || t[0] == 'u') && t[1] == '+') ||
+                                 (t[0] == '0' && (t[1] == 'x' || t[1] == 'X')))) {
                 digits = t.substr(2);
                 base = 16;
             } else {
@@ -145,6 +142,10 @@ bool LayoutParser::Builder::parseAction(const json::Value& node,
         return true;
     }
     if (node.isObject()) {
+        if (node.contains("dead") + node.contains("compose") + node.contains("emit") > 1) {
+            errors.push_back(ctx + ": conflicting actions");
+            return false;
+        }
         if (node.contains("dead")) {
             const auto& d = node["dead"];
             if (!d.isString() || d.asString().empty()) {
@@ -178,16 +179,22 @@ bool LayoutParser::Builder::parseAction(const json::Value& node,
 
 void LayoutParser::Builder::parseMeta(const json::Value& v)
 {
+    if (!v.isObject()) {
+        errors.push_back("'meta' must be an object");
+        return;
+    }
     auto& m = layout.meta();
     if (v["id"].isString())          m.id          = v["id"].asString();
     if (v["name"].isString())        m.name        = v["name"].asString();
     if (v["language"].isString())    m.language    = v["language"].asString();
     if (v["description"].isString()) m.description = v["description"].asString();
     if (v["author"].isString())      m.author      = v["author"].asString();
-    if (v["version"].isNumber()) {
-        const double d = v["version"].asNumber(1.0);
+    if (v.contains("version")) {
+        const double d = v["version"].asNumber(-1.0);
         if (std::isfinite(d) && d >= 0.0 && d <= 1000000.0 && std::floor(d) == d)
             m.version = static_cast<int>(d);
+        else
+            errors.push_back("'meta.version' must be an integer from 0 to 1000000");
     }
 }
 
@@ -210,6 +217,11 @@ void LayoutParser::Builder::parseDeadKeys(const json::Value& v)
     if (!v.isObject()) { errors.push_back("'dead_keys' must be an object"); return; }
 
     for (const auto& [id, spec] : v.asObject()) {
+        if (id.empty() || !spec.isObject() ||
+            (spec.contains("compose") && !spec["compose"].isObject())) {
+            errors.push_back("invalid dead-key definition: " + id);
+            continue;
+        }
         DeadKey dk;
         dk.id = id;
         std::string err;
@@ -224,12 +236,18 @@ void LayoutParser::Builder::parseDeadKeys(const json::Value& v)
             warnings.push_back("dead_keys." + id + " has no 'compose' table");
         } else {
             for (const auto& [next, res] : comps.asObject()) {
-                json::Value key(next);
-                auto cp = parseCodepointToken(key, err);
+                // A single literal digit triggers the same digit as a bare
+                // output string. Use U+0001 etc. for control characters.
+                const auto literal = unicode::utf8ToUtf32(next);
+                const auto cp = literal.size() == 1 ? std::optional<char32_t>(literal[0])
+                                                    : parseCodepointToken(json::Value(next), err);
                 if (!cp) {
-                    auto u32 = unicode::utf8ToUtf32(next);
-                    if (u32.size() == 1) cp = u32[0];
-                    else { errors.push_back("dead_keys." + id + " key '" + next + "': " + err); continue; }
+                    errors.push_back("dead_keys." + id + " key '" + next + "': " + err);
+                    continue;
+                }
+                if (dk.compositions.contains(*cp)) {
+                    errors.push_back("dead_keys." + id + ": duplicate trigger '" + next + "'");
+                    continue;
                 }
                 auto o = parseOutput(res, err);
                 if (!o) { errors.push_back("dead_keys." + id + "['" + next + "']: " + err); continue; }
@@ -302,23 +320,23 @@ void LayoutParser::Builder::parseKeys(const json::Value& v)
             def.levels[static_cast<size_t>(lvl)] = std::move(act);
         };
 
-        if (node.isObject() && (node.contains("base") || node.contains("shift") ||
-                                node.contains("altgr") || node.contains("shift_altgr") ||
-                                node.contains("dead") || node.contains("emit") ||
-                                node.contains("compose"))) {
-            if (node.contains("base") || node.contains("shift") ||
-                node.contains("altgr") || node.contains("shift_altgr")) {
-                handleLevel(Level::Base,       node["base"]);
-                handleLevel(Level::Shift,      node["shift"]);
-                handleLevel(Level::AltGr,      node["altgr"]);
-                handleLevel(Level::ShiftAltGr, node["shift_altgr"]);
-            } else {
-                handleLevel(Level::Base, node); // single action object -> Base
+        if (node.contains("base") || node.contains("shift") ||
+            node.contains("altgr") || node.contains("shift_altgr")) {
+            if (node.contains("dead") || node.contains("compose") || node.contains("emit")) {
+                errors.push_back("keys." + name + ": cannot mix levels and a shorthand action");
+                continue;
             }
+            handleLevel(Level::Base,       node["base"]);
+            handleLevel(Level::Shift,      node["shift"]);
+            handleLevel(Level::AltGr,      node["altgr"]);
+            handleLevel(Level::ShiftAltGr, node["shift_altgr"]);
         } else {
-            handleLevel(Level::Base, node);     // shorthand output -> Base
+            handleLevel(Level::Base, node);
         }
-
+        bool mapped = false;
+        for (const auto& level : def.levels)
+            if (level.kind != ActionKind::None) mapped = true;
+        if (!mapped) continue;
         def.cased = anyCased;
         layout.setKey(*vk, def);
     }
