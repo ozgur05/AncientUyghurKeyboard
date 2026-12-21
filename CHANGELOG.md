@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.2.2] — 2026-12-21
 
 ### Fixed
 - Keep the last working layout during incomplete saves. Recover after repairs,
@@ -179,6 +179,7 @@ an optional native TSF IME. No Python/.NET/Java or external runtime.
 - The Layout Designer GUI and the TSF DLL are compile/link-verified; their
   interactive/registered runtime behavior should be validated on target Windows.
 
+[1.2.2]: https://github.com/ozgur05/AncientUyghurKeyboard/releases/tag/v1.2.2
 [1.2.1]: https://github.com/ozgur05/AncientUyghurKeyboard/releases/tag/v1.2.1
 [1.2.0]: https://github.com/ozgur05/AncientUyghurKeyboard/releases/tag/v1.2.0
 [1.1.3]: https://github.com/ozgur05/AncientUyghurKeyboard/releases/tag/v1.1.3

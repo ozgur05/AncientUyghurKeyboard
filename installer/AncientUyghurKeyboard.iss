@@ -6,10 +6,10 @@
 ; configuration and layouts live in %APPDATA% and are never deleted by
 ; (un)install, so settings and custom layouts survive upgrades and removal.
 ;
-; Build:  iscc /DAppVersion=1.2.1 /DSourceDir=..\dist installer\AncientUyghurKeyboard.iss
+; Build:  iscc /DAppVersion=1.2.2 /DSourceDir=..\dist installer\AncientUyghurKeyboard.iss
 
 #ifndef AppVersion
-  #define AppVersion "1.2.1"
+  #define AppVersion "1.2.2"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\dist"
